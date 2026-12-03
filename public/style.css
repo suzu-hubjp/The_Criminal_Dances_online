@@ -1,0 +1,116 @@
+:root{
+  --bg:#f2ecdc; --panel:#fffdf6; --panel2:#f7f2e2;
+  --line:#ddd2b4; --text:#2b2b33; --muted:#6f6a5c; --accent:#b8860b; --accent-soft:#f3d98b; --bad:#d23b4e; --good:#2e9e62;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif}
+.hidden{display:none!important}
+.topbar{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;background:#fffdf6;border-bottom:1px solid var(--line)}
+.brand{font-weight:900;font-size:1.15rem}.brand span{color:var(--muted);font-size:.85rem;margin-left:6px}
+.room-info{color:var(--muted)}.room-info b{color:var(--accent);letter-spacing:.15em}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px auto;max-width:640px;box-shadow:0 1px 4px rgba(120,100,40,.08)}
+main .panel{margin:0;max-width:none}
+.home h1{margin:4px 0}
+.hint{color:var(--muted);line-height:1.6}
+.hint.small{font-size:.8rem}
+.notice{background:#fdf3d0;border:1px solid var(--accent-soft);border-radius:9px;padding:9px 12px;line-height:1.6}
+label{display:block;margin:10px 0}
+input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(--text);padding:9px 10px;font-size:1rem}
+.code-input{text-transform:uppercase;letter-spacing:.2em;width:220px}
+.row{display:flex;gap:10px;align-items:center;margin:12px 0;flex-wrap:wrap}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:10px 16px;font-size:1rem;cursor:pointer}
+.btn:hover{border-color:var(--accent);transform:translateY(-1px)}
+.btn.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:800}
+.btn.small{padding:6px 10px;font-size:.9rem}
+.btn.danger{background:#d64550;border-color:#d64550;color:#fff;font-weight:800}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+.error{color:var(--bad);min-height:1.2em}
+.cards-help{margin-top:14px}.cards-help .crow{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px dashed var(--line)}
+.rankchip{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;width:34px;height:42px;border-radius:7px;color:#fff;font-weight:900;flex:none}
+.rankchip .n{font-size:1rem;line-height:1}
+.lobby-players{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.seat{display:flex;gap:10px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:9px 12px}
+.seat .tag,.pcard .tag{font-size:.72rem;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--muted)}
+.seat .tag.host{color:var(--accent);border-color:var(--accent)}
+.pcard .tag.plotter{color:#7a5fb0;border-color:#7a5fb0;font-weight:700}
+.seat .spacer{flex:1}
+.danger-box{border:1px solid #e5a3a3;background:#fff5f5;border-radius:12px;padding:12px 14px;margin-top:16px}
+.danger-box h3{margin:4px 0;color:#a52a2a}
+.danger-box .confirm-text{font-weight:700;color:#a52a2a}
+
+/* ゲーム画面 */
+#screen-game{padding:14px}
+.pc-grid{display:grid;grid-template-columns:310px 1fr 370px;gap:14px;max-width:1460px;margin:0 auto;align-items:start}
+@media(min-width:1400px){.pc-grid{grid-template-columns:330px 1fr 390px}}
+@media(max-width:1023px){.pc-grid{grid-template-columns:1fr}.pc-center{order:-1}}
+.pc-left,.pc-right{position:sticky;top:14px;max-height:calc(100vh - 28px);overflow:auto}
+.pc-left h3,.pc-right h3,.pc-center h3{margin:8px 0;font-size:.95rem;color:var(--muted)}
+.pcard{border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-bottom:8px;background:var(--panel2)}
+.pcard.turn{border-color:var(--accent);box-shadow:0 0 0 2px rgba(184,134,11,.30)}
+.pcard .nm{font-weight:800}
+.pcard .meta{color:var(--muted);font-size:.85rem;margin-top:3px;line-height:1.5}
+.discards{margin-top:5px;line-height:2}
+.dlabel{color:var(--muted);font-size:.8rem}
+.dchip{display:inline-block;border:1px solid var(--line);background:#fffdf6;border-radius:999px;font-size:.82rem;font-weight:700;padding:1px 9px;margin:0 3px 3px 0}
+.status-bar{background:#fdf6da;border:1px solid var(--accent);border-radius:10px;padding:10px 14px;font-weight:800;margin-bottom:12px}
+#abortArea{margin:2px 0 10px}
+.abort-panel{background:#fff3f3;border:2px solid #d64550;border-radius:12px;padding:12px 14px}
+.abort-title{font-weight:800;color:#8e1414;margin-bottom:4px;line-height:1.55}
+.abort-status{font-size:.92rem;color:#5d3232;margin-bottom:6px;line-height:1.55}
+.spotlight{min-height:190px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fff8e2,#fdf1cd);padding:14px;display:flex;gap:16px;align-items:center;margin-bottom:14px}
+.spotlight .who{color:var(--muted);font-size:.9rem}
+.spotlight .result{line-height:1.65;margin-top:6px}
+.spotlight-effect{display:inline-block;margin-top:8px;font-weight:900;color:#fff;border-radius:999px;padding:4px 14px;font-size:.95rem}
+.gcard{width:132px;min-height:178px;border-radius:14px;background:#fffdf4;color:#22222e;padding:10px 12px;display:flex;flex-direction:column;gap:4px;flex:none;border:3px solid #e3d9bd;position:relative;box-shadow:0 2px 6px rgba(120,100,40,.15)}
+.gcard.big{width:168px;min-height:224px}
+.gcard .cardhead{display:flex;align-items:baseline;gap:8px}
+.gcard .nm{font-weight:900;font-size:1.08rem}
+.gcard .art{flex:1;display:flex;align-items:center;justify-content:center}
+.gcard .art svg{width:100%;height:auto;display:block}
+.effchip{align-self:center;color:#fff;border-radius:999px;padding:2px 12px;font-weight:800;font-size:.82rem}
+.eff{align-self:flex-start;color:#fff;border-radius:999px;padding:2px 10px;font-weight:800;font-size:.85rem}
+.efficon{display:inline-flex;flex:none;width:52px;height:46px;border-radius:9px;background:#fffdf4;border:1px solid var(--line);overflow:hidden;align-items:center;justify-content:center}
+.efficon svg{width:100%;height:100%;display:block}
+.effect-list{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
+.effrow{display:flex;gap:9px;align-items:flex-start;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 9px}
+.effrow-body{min-width:0}
+.effrow-title{font-size:.92rem}
+.effmini{color:#fff;border-radius:999px;padding:1px 8px;font-weight:800;font-size:.72rem;white-space:nowrap}
+.effcount{color:var(--muted);font-size:.8rem}
+.effrow-short{color:var(--muted);font-size:.8rem;line-height:1.45}
+.effrow-desc{font-size:.84rem;line-height:1.6;margin-top:2px}
+.sel-effect{display:flex;gap:12px;align-items:center;background:#fdf6da;border:2px solid var(--accent);border-radius:12px;padding:10px 12px;margin-bottom:4px}
+.sel-effect .efficon{width:76px;height:66px}
+.sel-effect-title{font-size:1rem;margin-bottom:3px}
+.sel-effect-title .eff{margin-left:4px}
+.sel-effect-desc{line-height:1.6;font-size:.92rem}
+#btnEffectToggle{float:right;padding:2px 10px;font-size:.78rem}
+.gcard.pickable{cursor:pointer}
+.gcard.pickable:hover{transform:translateY(-6px);border-color:var(--accent)}
+.gcard.sel{border-color:var(--bad);transform:translateY(-8px)}
+.gcard.cant{opacity:.5}
+.handrow{display:flex;gap:12px;flex-wrap:wrap;min-height:60px}
+.myhand-bar{position:sticky;bottom:0;background:var(--panel);border-top:2px solid var(--accent-soft);padding:8px 2px 4px;margin-top:10px;z-index:5}
+.action-area{min-height:110px}
+.targetbtn{display:flex;gap:10px;align-items:center;width:100%;text-align:left;margin-bottom:8px}
+.targetbtn .rem{color:var(--muted);font-size:.82rem;margin-left:auto}
+/* プレイ履歴: 構造化カード表示 */
+.history{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;padding-right:2px}
+.history .hitem{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:.98rem;line-height:1.65}
+.history .hhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:3px}
+.history .hplayer{font-weight:900}
+.history .htarget{color:var(--muted);font-size:.88rem;font-weight:700}
+.history .htext{color:#3d3a30}
+.cardchip{display:inline-block;color:#fff;border-radius:999px;padding:2px 11px;font-weight:800;font-size:.85rem}
+.logbox{font-size:.86rem;line-height:1.6;color:var(--muted);display:flex;flex-direction:column;gap:3px;max-height:32vh;overflow:auto}
+#screen-game .game-rules{max-width:1460px;margin:14px auto 0}
+.game-rules h3{margin:4px 0 8px;font-size:.95rem;color:var(--muted)}
+.rules-list{margin:0;padding-left:1.3em;line-height:1.75}
+.rules-list li{margin:5px 0}
+.winner{font-size:1.25rem;font-weight:900;color:var(--accent);margin:6px 0}
+.losers{font-weight:700;color:var(--muted);margin-bottom:4px}
+.resultbox{border:1px solid var(--accent);border-radius:12px;padding:14px;margin-bottom:12px;background:#fffdf6;line-height:1.65}
+.overlay{position:fixed;inset:0;background:rgba(70,60,30,.45);display:flex;align-items:center;justify-content:center;z-index:50}
+.modal{background:var(--panel);border:1px solid var(--accent);border-radius:14px;padding:20px;max-width:560px;width:92%}
+.modal h2{margin-top:0}
+.boy-holder{font-size:1.6rem;font-weight:900;color:var(--bad);text-align:center;margin:10px 0}
