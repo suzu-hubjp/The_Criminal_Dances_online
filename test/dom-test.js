@@ -13,6 +13,10 @@
    - テーブルUI: 人数分の多角形スロットがあり自分が最下点、中央に伏せ札の山 (余り枚数) があること、
      出したカードがスロットに表示されること、左の捨て札表示が残っていること
    - いぬで引いたカードがフリップ (.flip-card) で公開されること (固定配札シナリオ)
+   - レイアウト改修: テーブルとスポットライトが .center-stage 内に横並びで両方存在すること、
+     手札バーの折りたたみトグルが機能し、たたんでも種類名サマリーがDOMに残ること
+   - UI切り替え (PC/スマホ): トグル20回連打後も選択状態が保たれ、確定操作でゲームが進行できること
+     (パパヨーの連打バグ回帰テスト。切り替えはクラス付け替え+スロット位置再計算のみが前提)
    テスト高速化のため、create メッセージにだけ fast:true を差し込む WebSocket ラッパを使う。
    固定配札シナリオ用に、次回 create へ riggedHands/riggedStart を差し込む仕組み (nextRig) も使う。 */
 const { spawn } = require('child_process');
@@ -107,7 +111,27 @@ async function main() {
     await waitFor(() => doc.querySelectorAll('#lobbyPlayers .seat').length === 4, '4席そろう');
     doc.querySelector('#btnStart').click();
     await waitFor(() => doc.querySelectorAll('#myHand .gcard').length >= 1, '手札が配られる');
-    ok(!!doc.querySelector('.myhand-bar'), '自分の手札の下部固定バー (.myhand-bar) がある');
+    ok(!!doc.querySelector('.myhand-bar'), '自分の手札の下部バー (.myhand-bar) がある');
+    console.log('== レイアウト改修 (盤面+効果+手札の同時表示 / 折りたたみ) ==');
+    {
+      ok(!!doc.querySelector('.center-stage #tableArea') && !!doc.querySelector('.center-stage #spotlightArea'),
+        'テーブルとスポットライトが .center-stage 内に両方ある (同時に見える配置)');
+      ok(!!doc.querySelector('#screen-game .bottom-row .myhand-bar') && !!doc.querySelector('#screen-game .bottom-row #actionArea'),
+        '手札バーとアクションエリアが .bottom-row 内にある');
+      ok(!!doc.querySelector('#uiModeToggle'), 'ヘッダーにUI切り替えトグル (#uiModeToggle) がある');
+      ok(doc.body.classList.contains('ui-pc') || doc.body.classList.contains('ui-mobile'), 'body にUIモードのクラスが付いている');
+      // 折りたたみトグル: 同期的に確認する (状態メッセージが割り込む前に)
+      const names = dom.window.eval('S.yourHand.map(c => CARDS[c.type].name)');
+      doc.querySelector('#btnHandToggle').click();
+      const bar = doc.querySelector('#myHandBar');
+      ok(bar.classList.contains('collapsed'), '手札バーの折りたたみトグルで .collapsed が付く');
+      const sum = doc.querySelector('#myHandSummary');
+      ok(!!sum && !sum.classList.contains('hidden') && names.some(n => sum.textContent.includes(n)),
+        `たたんだ状態でも手札の種類名サマリーが残っている (${sum ? sum.textContent : ''})`);
+      ok(dom.window.eval('localStorage.getItem("hannin-hand-collapsed")') === '1', '折りたたみ状態が localStorage に記憶される');
+      doc.querySelector('#btnHandToggle').click();
+      ok(!bar.classList.contains('collapsed'), 'もう一度押すと手札バーが開く');
+    }
     console.log('== テーブルUI (多角形配置・伏せ札の山) ==');
     {
       const slots = [...doc.querySelectorAll('#tableArea .table-slot')];
@@ -125,7 +149,7 @@ async function main() {
       ok(!!doc.querySelector('#fxLayer'), 'アニメーション用レイヤー (#fxLayer) がある');
     }
 
-    let artChecked = false, selEffectSeen = false, spotlightArtSeen = false;
+    let artChecked = false, selEffectSeen = false, spotlightArtSeen = false, uiSpamDone = false;
     let strayDone = false, roomErrSeenInGame = false, historyChecked = false;
     const t0 = Date.now();
     let winner = null;
@@ -159,7 +183,23 @@ async function main() {
         ok(handCards.every(c => c.querySelector('.nm') && c.querySelector('.effchip')), 'カード面に種類名と効果チップがある');
       }
       const confirmBtn = doc.querySelector('#btnConfirm');
-      if (confirmBtn) { confirmBtn.click(); await sleep(250); continue; }
+      if (confirmBtn) {
+        if (!uiSpamDone) {
+          uiSpamDone = true;
+          console.log('== UI切り替え連打テスト (パパヨーの連打バグ回帰) ==');
+          const before = dom.window.eval('selectedCardId');
+          ok(before != null, '連打前にカードが選択されている');
+          const modeBtn = doc.querySelector('#uiModeToggle');
+          for (let i = 0; i < 20; i++) modeBtn.click();
+          ok(dom.window.eval('selectedCardId') === before, 'UIトグル20回連打後も選択中のカードが保持されている');
+          ok(!!doc.querySelector('#btnConfirm') && !!doc.querySelector('.sel-effect'), '連打後も確定ボタンと効果詳細がDOMに残っている');
+          ok(!!doc.querySelector('#myHand .gcard.sel'), '連打後も手札の選択ハイライトが残っている');
+          ok(dom.window.eval('localStorage.getItem("hannin-ui-mode")') === (doc.body.classList.contains('ui-mobile') ? 'mobile' : 'pc'),
+            'UIモードが localStorage (hannin-ui-mode) に端末ローカルで保存されている');
+          ok(!!doc.querySelector('#tableArea .table-slot'), '連打後もテーブルスロットが残っている');
+        }
+        confirmBtn.click(); await sleep(250); continue;
+      }
       const handPick = doc.querySelector('#myHand .gcard.pickable');
       if (handPick) {
         handPick.click(); await sleep(200);

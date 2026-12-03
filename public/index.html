@@ -9,7 +9,10 @@
 <body>
 <header class="topbar">
   <div class="brand">犯人は踊る <span>オンライン</span></div>
-  <div id="roomInfo" class="room-info hidden">ルーム <b id="roomCode"></b> <span id="connState"></span></div>
+  <div class="top-actions">
+    <button id="uiModeToggle" class="btn small" type="button" aria-pressed="false">スマホ表示に切替</button>
+    <div id="roomInfo" class="room-info hidden">ルーム <b id="roomCode"></b> <span id="connState"></span></div>
+  </div>
 </header>
 
 <!-- 入室画面 -->
@@ -65,15 +68,25 @@
       <div id="playersBar"></div>
     </aside>
     <section class="pc-center panel">
-      <div id="statusBar" class="status-bar"></div>
-      <div id="abortArea"></div>
+      <div class="center-top">
+        <div id="statusBar" class="status-bar"></div>
+        <div id="abortArea"></div>
+      </div>
       <p id="gameError" class="error"></p>
-      <div id="tableArea" class="table-area"></div>
-      <div id="spotlightArea" class="spotlight"></div>
-      <div id="actionArea" class="action-area"></div>
-      <div class="myhand-bar">
-        <h3>自分の手札 <span class="hint small">(常時表示)</span></h3>
-        <div id="myHand" class="handrow"></div>
+      <div class="center-stage">
+        <div id="tableArea" class="table-area"></div>
+        <div id="spotlightArea" class="spotlight"></div>
+      </div>
+      <div class="bottom-row">
+        <div id="actionArea" class="action-area"></div>
+        <div class="myhand-bar" id="myHandBar">
+          <div class="myhand-head">
+            <h3>自分の手札 <span class="hint small">(常時表示)</span></h3>
+            <button id="btnHandToggle" class="btn small" type="button">たたむ</button>
+          </div>
+          <div id="myHandSummary" class="myhand-summary hidden"></div>
+          <div id="myHand" class="handrow"></div>
+        </div>
       </div>
     </section>
     <aside class="pc-right panel">
@@ -85,8 +98,8 @@
       <div id="logBox" class="logbox"></div>
     </aside>
   </div>
-  <section class="panel game-rules">
-    <h3>ルール (試合全体)</h3>
+  <details class="panel game-rules">
+    <summary>ルール (試合全体)</summary>
     <ul class="rules-list">
       <li><b>目的と勝敗:</b> 3〜8人、全32枚・12種類から人数×4枚を使って1人4枚ずつ配る。探偵やいぬで今の犯人カード持ちを当てれば探偵側の勝ち。逆に、犯人カードを持っている人が手札最後の1枚として犯人カードを出せれば犯人側の勝ち。たくらみを出していた人は犯人側につき、犯人と一緒に勝敗が決まる。</li>
       <li><b>ターンの流れ:</b> 第一発見者を持っている人がそれを出して事件発生。そこから時計回りに、自分の番では手札から1枚選んで出して効果を処理する。手札が0枚の人はスキップされる。</li>
@@ -96,7 +109,7 @@
       <li><b>秘密情報:</b> 目撃者で見た手札と、少年で知った犯人の居場所は、本人にだけ表示される。他の人の画面には一切送られない。</li>
       <li><b>公開情報:</b> 誰が何を出したかは左の捨て札と右のプレイ履歴でいつでも確認できる。いぬが嗅ぎ当てたカードは全員に公開される (犯人でなければ持ち主に戻る)。</li>
     </ul>
-  </section>
+  </details>
 </main>
 
 <div id="overlayRoot"></div>

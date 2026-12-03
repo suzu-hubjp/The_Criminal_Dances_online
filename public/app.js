@@ -156,6 +156,31 @@ function playerName(id) { const p = S.players.find(x => x.id === id); return p ?
    自分は常に最下点、席順に時計回り。スロットにはそのプレイヤーが直近に出したカードを表示する。
    左パネルの捨て札一覧 (全履歴の精査用) は別にそのまま残してある。 */
 const SLOT_COLORS = ['#b8860b', '#3f6fb5', '#4f9e6b', '#e0564b', '#7a5fb0', '#3f8f8a', '#d97c1e', '#7d8aa5'];
+/* テーブル幾何: スロット中心の半径 (rx, ry) を箱サイズから決める共有関数。
+   スロットが箱からはみ出さず (中心±半サイズ+余白が箱内)、中央の伏せ札の山とも重ならない値にする。
+   高さが足りない時は compact (スロットと山を小さく) に切り替える。 */
+function tableGeom(aW, aH) {
+  const compact = aH < 430;
+  const halfW = compact ? 58 : 66, halfH = compact ? 68 : 80;
+  return { compact, rx: Math.max(40, aW / 2 - halfW - 6), ry: Math.max(40, aH / 2 - halfH - 6) };
+}
+/* スロット位置だけを再計算する (DOM再構築なし)。UI切り替え・リサイズ・箱サイズ変化で使う。
+   手札・ログ・捨て札・スポットライトには一切触らない。 */
+function layoutTableSlots() {
+  const box = $('tableArea');
+  if (!box) return;
+  const slots = box.querySelectorAll('.table-slot');
+  if (!slots.length) return;
+  const aW = box.clientWidth || 880, aH = box.clientHeight || 430;
+  const g = tableGeom(aW, aH);
+  box.classList.toggle('compact', g.compact);
+  const n = slots.length;
+  slots.forEach((el, k) => {
+    const ang = (90 + k * (360 / n)) * Math.PI / 180;
+    el.style.left = `${(aW / 2 + g.rx * Math.cos(ang)) / aW * 100}%`;
+    el.style.top = `${(aH / 2 + g.ry * Math.sin(ang)) / aH * 100}%`;
+  });
+}
 function renderTable() {
   const box = $('tableArea');
   if (!box) return;
@@ -163,15 +188,16 @@ function renderTable() {
   const n = S.players.length;
   const myIdx = Math.max(0, S.players.findIndex(p => p.id === S.youId));
   const aW = box.clientWidth || 880, aH = box.clientHeight || 430;
-  const radius = Math.min(aW * 0.40, aH * 0.32);
+  const geom = tableGeom(aW, aH);
+  box.classList.toggle('compact', geom.compact);
   const cur = S.players.find(p => p.id === S.currentId);
   let html = `<div class="deck-pile" id="deckPile"><div class="pile-card"></div><div class="pile-label">伏せ札 (余り)<br><b>${S.unusedCount != null ? S.unusedCount : 0} 枚</b></div></div>`;
   html += `<div class="center-info">${S.phase === 'gameEnd' ? '決着!' : `${S.round}周目${cur ? ` ・ ${esc(cur.name)} さんの番` : ''}`}</div>`;
   for (let k = 0; k < n; k++) {
     const p = S.players[(myIdx + k) % n];
     const ang = (90 + k * (360 / n)) * Math.PI / 180;
-    const x = (aW / 2 + radius * Math.cos(ang)) / aW * 100;
-    const y = (aH / 2 + radius * Math.sin(ang)) / aH * 100;
+    const x = (aW / 2 + geom.rx * Math.cos(ang)) / aW * 100;
+    const y = (aH / 2 + geom.ry * Math.sin(ang)) / aH * 100;
     const latest = p.discards.length ? p.discards[p.discards.length - 1] : null;
     html += `<div class="table-slot ${S.currentId === p.id && S.phase === 'playing' ? 'turn' : ''} ${p.id === S.youId ? 'me' : ''}" data-player-id="${p.id}" style="left:${x}%;top:${y}%">
 <div class="plate" style="background:${SLOT_COLORS[p.colorIdx % 8]}">${esc(p.name)}${p.id === S.youId ? ' (あなた)' : ''}</div>
@@ -180,6 +206,7 @@ ${latest ? cardHtml(latest, { mini: true }) : '<div class="slot-empty">まだ出
 </div>`;
   }
   box.innerHTML = html;
+  if (window.requestAnimationFrame) requestAnimationFrame(layoutTableSlots);
 }
 
 /* ---------- 移動アニメーション (ゴースト方式、パパヨー外部版の流儀) ----------
@@ -247,7 +274,12 @@ function flyGhost(el, from, to, opts = {}) {
   if (anim) { anim.onfinish = done; anim.oncancel = done; }
   setTimeout(done, delay + duration + 200); // 保険: 終了イベントが来なくても必ず消す
 }
-window.addEventListener('resize', () => { const l = $('fxLayer'); if (l) l.innerHTML = ''; });
+window.addEventListener('resize', () => { const l = $('fxLayer'); if (l) l.innerHTML = ''; layoutTableSlots(); });
+/* テーブル箱のサイズ変化 (レイアウト切替・中断パネル出現など) でも位置だけ追随させる */
+if (window.ResizeObserver) {
+  const tableBox = $('tableArea');
+  if (tableBox) new ResizeObserver(() => layoutTableSlots()).observe(tableBox);
+}
 
 function spotlightKey(s) { return s && s.spotlight ? `${s.turnNo}:${s.spotlight.playerId}:${s.spotlight.cardType}` : ''; }
 function historyKey(s) { const h = s && s.history && s.history[0]; return h ? `${h.turnNo}:${h.playerId}:${h.cardType}` : ''; }
@@ -305,9 +337,12 @@ function playAnim(next, cap) {
   if (!from) return;
   const isMe = sp.playerId === next.youId;
   const g = makeFlipGhost(sp.cardType, !isMe, Math.max(46, Math.min(from.width || 66, 96)), Math.max(66, Math.min(from.height || 92, 128)));
+  /* 実カードの表示復帰タイマーはアニメーション開始時に先行予約する。
+     途中でUI切り替え等があっても、タイマーが必ず実カードを再表示する (パパヨー修正と同じ方式)。 */
+  const restoreTimer = setTimeout(() => { real.style.visibility = ''; }, 460);
   real.style.visibility = 'hidden';
-  flyGhost(g, from, to, { duration: 380, flip: !isMe });
-  setTimeout(() => { real.style.visibility = ''; }, 420);
+  try { flyGhost(g, from, to, { duration: 380, flip: !isMe }); }
+  catch (e) { clearTimeout(restoreTimer); real.style.visibility = ''; }
 }
 function infoAnim(next, cap) {
   const n = next.players.length;
@@ -383,7 +418,11 @@ ${cardHtml(sp.cardType, { big: true })}
   renderAction();
   renderAbort();
 
-  // 自分の手札 (下部固定バーで常時表示。スポットライト/対象選択/効果解決中でも消さない)
+  // 自分の手札 (下部バーで常時表示。スポットライト/対象選択/効果解決中でも消さない)
+  // たたんだ状態でも種類名サマリーは残す。自分の操作番が来たら自動で開く (プレイを妨げない配慮)。
+  const sumEl = $('myHandSummary');
+  if (sumEl) sumEl.textContent = S.yourHand.length ? S.yourHand.map(c => cname(c.type)).join(' ・ ') : '手札なし';
+  if (a && handCollapsed) setHandCollapsed(false);
   const isPick = a && PICK_KINDS.includes(a.kind);
   if (!isPick) selectedCardId = null;
   if (selectedCardId != null && !S.yourHand.some(c => c.id === selectedCardId)) selectedCardId = null;
@@ -543,6 +582,61 @@ function renderSecret() {
   $('btnAck').addEventListener('click', () => { root.innerHTML = ''; send({ type: 'ack' }); });
 }
 
+/* ---------- UIモード (PC表示/スマホ表示) ----------
+   各端末だけのローカル設定 (localStorage の専用キー hannin-ui-mode)。サーバーには一切送らないので、
+   異なるUI同士で同じ部屋に入るクロスプレイができる。初回だけ画面幅で自動判定し、手動選択後はそちらを優先。
+   切り替え処理は body へのクラス付け替え + テーブルスロット位置の再計算のみ。
+   手札・ログ・捨て札・スポットライトのDOM再構築、WebSocket再接続、セッションへのアクセスは行わない
+   (パパヨーで起きた「切り替え連打で操作不能になる」バグの事前対策)。選択状態も変数ごと保持される。 */
+const UI_MODE_KEY = 'hannin-ui-mode';
+let uiMode = null;
+try { uiMode = localStorage.getItem(UI_MODE_KEY); } catch { uiMode = null; }
+if (uiMode !== 'pc' && uiMode !== 'mobile') uiMode = (window.innerWidth < 768 ? 'mobile' : 'pc');
+function applyUiMode(mode, persist) {
+  uiMode = mode;
+  document.body.classList.toggle('ui-mobile', mode === 'mobile');
+  document.body.classList.toggle('ui-pc', mode !== 'mobile');
+  const btn = $('uiModeToggle');
+  if (btn) {
+    btn.textContent = mode === 'mobile' ? 'PC表示に切替' : 'スマホ表示に切替';
+    btn.setAttribute('aria-pressed', mode === 'mobile' ? 'true' : 'false');
+  }
+  if (persist) { try { localStorage.setItem(UI_MODE_KEY, mode); } catch {} }
+  /* 進行中のゴーストは消してよいが、実カードの表示は保証する (復帰タイマーは先行予約済み。
+     念のためスロット内の実カードの visibility もここで戻す。これは style のみでDOM再構築ではない) */
+  const fx = $('fxLayer'); if (fx) fx.innerHTML = '';
+  document.querySelectorAll('#tableArea .gcard').forEach(el => { el.style.visibility = ''; });
+  if (window.requestAnimationFrame) requestAnimationFrame(layoutTableSlots);
+  else layoutTableSlots();
+}
+function initUiMode() {
+  applyUiMode(uiMode, false);
+  const btn = $('uiModeToggle');
+  if (btn) btn.addEventListener('click', () => applyUiMode(uiMode === 'mobile' ? 'pc' : 'mobile', true));
+}
+
+/* ---------- 手札バーの折りたたみ ----------
+   たたんでも種類名サマリー (#myHandSummary) が細バーとして残り、手札が完全に見えなくなることはない。
+   状態は端末に記憶する (localStorage: hannin-hand-collapsed)。切り替えはクラス付け替えのみで再描画しない。 */
+const HAND_KEY = 'hannin-hand-collapsed';
+let handCollapsed = false;
+try { handCollapsed = localStorage.getItem(HAND_KEY) === '1'; } catch { handCollapsed = false; }
+function setHandCollapsed(v) {
+  handCollapsed = !!v;
+  const bar = $('myHandBar');
+  if (bar) bar.classList.toggle('collapsed', handCollapsed);
+  const sum = $('myHandSummary');
+  if (sum) sum.classList.toggle('hidden', !handCollapsed);
+  const btn = $('btnHandToggle');
+  if (btn) btn.textContent = handCollapsed ? '開く' : 'たたむ';
+  try { localStorage.setItem(HAND_KEY, handCollapsed ? '1' : '0'); } catch {}
+}
+function initHandBar() {
+  setHandCollapsed(handCollapsed);
+  const btn = $('btnHandToggle');
+  if (btn) btn.addEventListener('click', () => setHandCollapsed(!handCollapsed));
+}
+
 /* ---------- 入室まわり ---------- */
 $('cardList').innerHTML = TYPES.map(t => `<div class="crow">${artIcon(t)}<span><b>${esc(cname(t))}</b> (${esc(CARDS[t].effect)}) × ${CARDS[t].count} — ${esc(CARDS[t].desc)}</span></div>`).join('');
 (function renderEffectList() {
@@ -563,4 +657,6 @@ $('btnRename').addEventListener('click', () => send({ type: 'rename', name: $('i
 $('dissolveBtn').addEventListener('click', () => { $('dissolveConfirm').classList.remove('hidden'); $('dissolveBtn').disabled = true; });
 $('dissolveNo').addEventListener('click', resetDissolveUi);
 $('dissolveYes').addEventListener('click', () => send({ type: 'dissolve' }));
+initUiMode();
+initHandBar();
 connect();

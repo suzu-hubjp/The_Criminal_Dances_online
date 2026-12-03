@@ -5,7 +5,8 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif}
 .hidden{display:none!important}
-.topbar{display:flex;justify-content:space-between;align-items:center;padding:10px 18px;background:#fffdf6;border-bottom:1px solid var(--line)}
+.topbar{display:flex;justify-content:space-between;align-items:center;height:49px;padding:6px 18px;background:#fffdf6;border-bottom:1px solid var(--line)}
+.top-actions{display:flex;gap:12px;align-items:center}
 .brand{font-weight:900;font-size:1.15rem}.brand span{color:var(--muted);font-size:.85rem;margin-left:6px}
 .room-info{color:var(--muted)}.room-info b{color:var(--accent);letter-spacing:.15em}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px auto;max-width:640px;box-shadow:0 1px 4px rgba(120,100,40,.08)}
@@ -25,6 +26,7 @@ input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(-
 .btn.danger{background:#d64550;border-color:#d64550;color:#fff;font-weight:800}
 .btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
 .error{color:var(--bad);min-height:1.2em}
+#gameError:empty{min-height:0;margin:2px 0}
 .cards-help{margin-top:14px}.cards-help .crow{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px dashed var(--line)}
 .rankchip{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;width:34px;height:42px;border-radius:7px;color:#fff;font-weight:900;flex:none}
 .rankchip .n{font-size:1rem;line-height:1}
@@ -39,11 +41,18 @@ input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(-
 .danger-box .confirm-text{font-weight:700;color:#a52a2a}
 
 /* ゲーム画面 */
-#screen-game{padding:14px}
-.pc-grid{display:grid;grid-template-columns:310px 1fr 370px;gap:14px;max-width:1460px;margin:0 auto;align-items:start}
-@media(min-width:1400px){.pc-grid{grid-template-columns:330px 1fr 390px}}
-@media(max-width:1023px){.pc-grid{grid-template-columns:1fr}.pc-center{order:-1}}
-.pc-left,.pc-right{position:sticky;top:14px;max-height:calc(100vh - 28px);overflow:auto}
+/* ゲーム画面全体はビューポート高さ (100dvh - ヘッダー49px) に収め、ページ全体はスクロールさせない。
+   あふれる情報は各パネルの内部だけがスクロールする。 */
+#screen-game{padding:10px;height:calc(100dvh - 49px);display:flex;flex-direction:column;overflow:hidden}
+.pc-grid{display:grid;grid-template-columns:240px minmax(0,1fr) 300px;gap:12px;max-width:1460px;margin:0 auto;width:100%;flex:1;min-height:0;align-items:stretch}
+@media(min-width:1400px){.pc-grid{grid-template-columns:280px minmax(0,1fr) 340px}}
+.pc-left,.pc-right{overflow-y:auto;min-height:0}
+.pc-center{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.center-top{display:flex;gap:10px;align-items:flex-start}
+.center-top .status-bar{flex:1;margin-bottom:0}
+.center-top #abortArea{flex:none;max-width:430px}
+.center-stage{display:flex;gap:12px;flex:1;min-height:0;margin-top:10px}
+.bottom-row{display:flex;gap:12px;align-items:stretch;margin-top:10px}
 .pc-left h3,.pc-right h3,.pc-center h3{margin:8px 0;font-size:.95rem;color:var(--muted)}
 .pcard{border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-bottom:8px;background:var(--panel2)}
 .pcard.turn{border-color:var(--accent);box-shadow:0 0 0 2px rgba(184,134,11,.30)}
@@ -52,12 +61,16 @@ input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(-
 .discards{margin-top:5px;line-height:2}
 .dlabel{color:var(--muted);font-size:.8rem}
 .dchip{display:inline-block;border:1px solid var(--line);background:#fffdf6;border-radius:999px;font-size:.82rem;font-weight:700;padding:1px 9px;margin:0 3px 3px 0}
-.status-bar{background:#fdf6da;border:1px solid var(--accent);border-radius:10px;padding:10px 14px;font-weight:800;margin-bottom:12px}
-#abortArea{margin:2px 0 10px}
+.status-bar{background:#fdf6da;border:1px solid var(--accent);border-radius:10px;padding:8px 12px;font-weight:800;margin-bottom:10px}
+#abortArea{margin:0}
 .abort-panel{background:#fff3f3;border:2px solid #d64550;border-radius:12px;padding:12px 14px}
 .abort-title{font-weight:800;color:#8e1414;margin-bottom:4px;line-height:1.55}
 .abort-status{font-size:.92rem;color:#5d3232;margin-bottom:6px;line-height:1.55}
-.spotlight{min-height:190px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fff8e2,#fdf1cd);padding:14px;display:flex;gap:16px;align-items:center;margin-bottom:14px}
+.spotlight{border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,#fff8e2,#fdf1cd);padding:12px;display:flex;gap:10px;align-items:center}
+.center-stage .spotlight{width:252px;flex:none;flex-direction:column;align-items:center;overflow-y:auto;text-align:center}
+.center-stage .spotlight .gcard.big{width:126px;min-height:172px}
+.center-stage .reveal-box{margin-left:0}
+.center-stage .flip-card{width:126px;height:172px}
 .spotlight .who{color:var(--muted);font-size:.9rem}
 .spotlight .result{line-height:1.65;margin-top:6px}
 .spotlight-effect{display:inline-block;margin-top:8px;font-weight:900;color:#fff;border-radius:999px;padding:4px 14px;font-size:.95rem}
@@ -89,21 +102,33 @@ input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(-
 .gcard.pickable:hover{transform:translateY(-6px);border-color:var(--accent)}
 .gcard.sel{border-color:var(--bad);transform:translateY(-8px)}
 .gcard.cant{opacity:.5}
-.handrow{display:flex;gap:12px;flex-wrap:wrap;min-height:60px}
-.myhand-bar{position:sticky;bottom:0;background:var(--panel);border-top:2px solid var(--accent-soft);padding:8px 2px 4px;margin-top:10px;z-index:5}
-.action-area{min-height:110px}
+.handrow{display:flex;gap:8px;flex-wrap:nowrap;min-height:0}
+/* 手札バー: 常時表示は維持しつつコンパクトなミニカードで占有を抑える。
+   アクションエリアと横並びの .bottom-row の中に置くので、盤面+効果と同時に見える。 */
+.myhand-bar{flex:none;background:var(--panel);border:1px solid var(--accent-soft);border-top:2px solid var(--accent-soft);border-radius:10px;padding:6px 10px 8px}
+.myhand-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.myhand-head h3{margin:2px 0 6px}
+.myhand-bar .gcard{width:84px;min-height:116px;padding:6px 7px;border-width:2px;border-radius:10px;gap:2px;transition:transform .15s ease}
+.myhand-bar .gcard .nm{font-size:.82rem}
+.myhand-bar .gcard .effchip{font-size:.66rem;padding:1px 7px}
+.myhand-bar .gcard.pickable:hover{transform:translateY(-10px) scale(1.14);z-index:3}
+.myhand-bar .gcard.sel{transform:translateY(-10px) scale(1.14)}
+.myhand-summary{font-size:.85rem;font-weight:700;line-height:1.5;padding:3px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:420px}
+.myhand-bar.collapsed #myHand{display:none}
+.action-area{flex:1;min-width:170px;min-height:0;max-height:196px;overflow-y:auto}
 .targetbtn{display:flex;gap:10px;align-items:center;width:100%;text-align:left;margin-bottom:8px}
 .targetbtn .rem{color:var(--muted);font-size:.82rem;margin-left:auto}
 /* プレイ履歴: 構造化カード表示 */
-.history{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;padding-right:2px}
+.history{display:flex;flex-direction:column;gap:8px;overflow:visible;padding-right:2px}
 .history .hitem{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:.98rem;line-height:1.65}
 .history .hhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:3px}
 .history .hplayer{font-weight:900}
 .history .htarget{color:var(--muted);font-size:.88rem;font-weight:700}
 .history .htext{color:#3d3a30}
 .cardchip{display:inline-block;color:#fff;border-radius:999px;padding:2px 11px;font-weight:800;font-size:.85rem}
-.logbox{font-size:.86rem;line-height:1.6;color:var(--muted);display:flex;flex-direction:column;gap:3px;max-height:32vh;overflow:auto}
-#screen-game .game-rules{max-width:1460px;margin:14px auto 0}
+.logbox{font-size:.86rem;line-height:1.6;color:var(--muted);display:flex;flex-direction:column;gap:3px;overflow:visible}
+#screen-game .game-rules{max-width:1460px;margin:10px auto 0;width:100%;flex:none;padding:8px 16px}
+.game-rules summary{cursor:pointer;font-size:.95rem;color:var(--muted);font-weight:700}
 .game-rules h3{margin:4px 0 8px;font-size:.95rem;color:var(--muted)}
 .rules-list{margin:0;padding-left:1.3em;line-height:1.75}
 .rules-list li{margin:5px 0}
@@ -119,7 +144,7 @@ input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(-
 .gcard.mini{width:66px;min-height:94px;padding:6px 7px;border-width:2px;border-radius:10px;gap:2px}
 .gcard.mini .nm{font-size:.74rem}
 .gcard.mini .effchip{font-size:.62rem;padding:1px 7px}
-.table-area{position:relative;height:430px;border:1px solid var(--line);border-radius:12px;background:radial-gradient(ellipse at 50% 42%,#fdf8e3,#f1e9cf 78%);margin-bottom:14px;overflow:hidden}
+.table-area{position:relative;flex:1;min-width:0;min-height:0;border:1px solid var(--line);border-radius:12px;background:radial-gradient(ellipse at 50% 42%,#fdf8e3,#f1e9cf 78%);overflow:hidden}
 .table-slot{position:absolute;transform:translate(-50%,-50%);width:128px;text-align:center;z-index:1}
 .table-slot .plate{display:inline-block;color:#fff;font-weight:800;font-size:.8rem;padding:3px 10px;border-radius:999px;box-shadow:0 1px 4px rgba(90,70,20,.35);max-width:128px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .table-slot .gcard{margin:5px auto 0}
@@ -135,7 +160,7 @@ input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(-
   border:3px solid #fffdf6}
 .pile-label{margin-top:7px;font-size:.74rem;font-weight:700;color:var(--muted);line-height:1.45}
 .pile-label b{color:var(--text);font-size:.9rem}
-.center-info{position:absolute;left:50%;top:calc(50% + 58px);transform:translateX(-50%);z-index:2;background:#fffdf7;border:2px solid var(--accent-soft);border-radius:999px;padding:4px 14px;font-size:.85rem;font-weight:800;color:#6b5410;box-shadow:0 3px 10px rgba(120,100,40,.18);white-space:nowrap}
+.center-info{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:2;background:#fffdf7;border:2px solid var(--accent-soft);border-radius:999px;padding:4px 14px;font-size:.85rem;font-weight:800;color:#6b5410;box-shadow:0 3px 10px rgba(120,100,40,.18);white-space:nowrap}
 /* カードの裏面 (ゴースト/フリップ共通) */
 .card-back-face{width:100%;height:100%;border-radius:inherit;display:flex;align-items:center;justify-content:center;text-align:center;
   background:radial-gradient(circle at 50% 50%, #ffe9a8 0 13%, transparent 14%),repeating-linear-gradient(45deg,#8e1414 0 9px,#a52a2a 9px 18px);
@@ -165,3 +190,39 @@ input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(-
 .reveal-chip{display:inline-block;color:#fff;border-radius:999px;padding:2px 11px;font-weight:800;font-size:.85rem;margin:0 3px 3px 0;animation:chipFlip .5s ease-out both}
 @keyframes chipFlip{from{transform:rotateY(90deg);opacity:0}to{transform:rotateY(0deg);opacity:1}}
 @media (prefers-reduced-motion: reduce){.flip-card.anim .flip-inner,.reveal-chip,.table-slot.turn-pulse .plate{animation:none}.flip-card.anim .flip-inner{transform:rotateY(180deg)}}
+
+/* ===== テーブルのコンパクト表示 (高さが足りない時、JSが .compact を付ける) ===== */
+.table-area.compact .pile-card{width:44px;height:62px}
+.table-area.compact .pile-label{font-size:.66rem;margin-top:4px}
+.table-area.compact .pile-label br{display:none}
+.table-area.compact .table-slot{width:112px}
+.table-area.compact .table-slot .gcard.mini{width:56px;min-height:80px}
+.table-area.compact .table-slot .slot-empty{width:56px;height:80px}
+.table-area.compact .center-info{font-size:.78rem;padding:3px 10px}
+
+/* ===== スマホ表示 (body.ui-mobile) =====
+   切り替えは body へのクラス付け替え (+テーブルスロット位置の再計算) だけで行う。
+   手札・ログ・捨て札・スポットライトのDOMは再構築しない (パパヨーの連打バグ対策)。 */
+body.ui-mobile .topbar{height:auto;min-height:49px;flex-wrap:wrap;row-gap:6px;padding:8px 12px}
+body.ui-mobile #screen-game{height:auto;overflow:visible;display:block}
+body.ui-mobile .pc-grid{grid-template-columns:1fr}
+body.ui-mobile .pc-center{order:-1;overflow:visible}
+body.ui-mobile .pc-left,body.ui-mobile .pc-right{overflow:visible}
+body.ui-mobile .center-stage{flex-direction:column}
+body.ui-mobile .table-area{flex:none;height:340px;width:100%}
+body.ui-mobile .center-stage .spotlight{width:auto;flex-direction:row;text-align:left;align-items:center}
+body.ui-mobile .bottom-row{flex-direction:column}
+body.ui-mobile .action-area{max-height:none;overflow:visible}
+body.ui-mobile .myhand-bar .handrow{flex-wrap:wrap}
+body.ui-mobile .btn{padding:13px 18px;font-size:1.02rem}
+body.ui-mobile .btn.small{padding:9px 13px;font-size:.95rem}
+body.ui-mobile .targetbtn{padding:14px 16px}
+body.ui-mobile input{padding:12px;font-size:1.05rem}
+body.ui-mobile .table-slot{width:104px}
+body.ui-mobile .table-slot .gcard.mini{width:54px;min-height:78px}
+body.ui-mobile .table-slot .slot-empty{width:54px;height:78px}
+body.ui-mobile .table-slot .plate{font-size:.72rem;max-width:104px}
+body.ui-mobile .myhand-bar .gcard{width:78px;min-height:110px}
+@media(max-width:1023px){
+  body:not(.ui-mobile) .pc-grid{grid-template-columns:220px minmax(0,1fr) 280px}
+}
