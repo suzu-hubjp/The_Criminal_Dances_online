@@ -59,11 +59,11 @@ function pushHistory(room, player, card, target, text) {
   });
   if (room.history.length > 80) room.history = room.history.slice(0, 80);
 }
-function setSpotlight(room, player, card, text, waiting) {
-  room.spotlight = { playerId: player.id, playerName: player.name, cardType: card.type, text, waiting: !!waiting };
+function setSpotlight(room, player, card, text, waiting, reveal) {
+  room.spotlight = { playerId: player.id, playerName: player.name, cardType: card.type, text, waiting: !!waiting, reveal: reveal || null };
 }
-function finishSpotlight(room, player, card, text, historyTarget, historyText) {
-  setSpotlight(room, player, card, text, false);
+function finishSpotlight(room, player, card, text, historyTarget, historyText, reveal) {
+  setSpotlight(room, player, card, text, false, reveal);
   pushHistory(room, player, card, historyTarget || null, historyText || text);
 }
 function currentRound(room) { return Math.floor(room.plays / room.players.length) + 1; }
@@ -95,6 +95,7 @@ function publicState(room, viewer) {
     })),
     log: room.log, history: room.history,
     spotlight: room.spotlight,
+    unusedCount: room.unusedCount != null ? room.unusedCount : null,
     currentId: room.phase === 'playing' && room.game ? room.players[room.game.current].id : null,
     turnNo: room.plays + 1,
     round: currentRound(room),
@@ -148,7 +149,7 @@ const ABORT_COOLDOWN_MS = 30000;
 function resetGameState(room) {
   room.game = null; room.action = null; room.secret = null;
   room.pendingAck = new Set(); room.afterAck = null;
-  room.spotlight = null; room.winners = null; room.losers = null; room.endReason = null;
+  room.spotlight = null; room.unusedCount = null; room.winners = null; room.losers = null; room.endReason = null;
   room.history = []; room.plays = 0;
   room.players.forEach(p => { p.hand = []; p.discards = []; p.plotter = false; p.aiKnowCulprit = null; });
 }
@@ -250,12 +251,15 @@ function startGame(room, rig) {
   if (rig && Array.isArray(rig.hands)) {
     const hands = G.buildRigged(rig.hands);
     room.players.forEach((p, i) => { p.hand = hands[i] || []; });
+    const totalDealt = room.players.reduce((s, p) => s + p.hand.length, 0);
+    room.unusedCount = Math.max(0, 32 - totalDealt); // テーブル中央の伏せ札の山 (使われなかった余りカード)
     const holderIdx = room.players.findIndex(p => p.hand.some(c => c.type === 'first'));
     if (holderIdx >= 0) startIdx = holderIdx;
     else if (rig.start != null) startIdx = Number(rig.start);
   } else {
     const deck = G.buildDeckFor(n);
     room.players.forEach(p => { p.hand = deck.splice(0, 4); });
+    room.unusedCount = 32 - n * 4; // テーブル中央の伏せ札の山 (使われなかった余りカード)
     startIdx = room.players.findIndex(p => p.hand.some(c => c.type === 'first'));
     if (startIdx < 0) startIdx = 0;
   }
@@ -264,6 +268,7 @@ function startGame(room, rig) {
   room.phase = 'playing';
   room.action = null; room.secret = null; room.pendingAck = new Set(); room.afterAck = null;
   room.spotlight = null; room.winners = null; room.losers = null; room.endReason = null;
+  if (room.unusedCount == null) room.unusedCount = 0;
   room.history = []; room.log = []; room.plays = 0; room.abortVote = null; room.notice = null;
   addLog(room, `ゲーム開始! ${n}人で対戦。犯人カードは誰かの手の中にある…。`);
   if (opening) addLog(room, `${room.players[startIdx].name} さんが第一発見者を持っているので、その人から事件発生でスタート。`);
@@ -410,14 +415,16 @@ function applyDetective(room, actor, card, target) {
 function applyDog(room, actor, card, target) {
   if (!target.hand.length) return finishEffect(room, actor);
   const drawn = target.hand[Math.floor(Math.random() * target.hand.length)];
+  // 公開情報: 引いたカードは全員に公開されるので、クライアントのフリップ演出用に構造化して載せる
+  const reveal = { type: drawn.type, fromId: target.id, fromName: target.name };
   addLog(room, `${actor.name} さんのいぬが ${target.name} さんの手札から「${G.cname(drawn.type)}」を嗅ぎ当てた。`);
   if (drawn.type === 'culprit') {
-    finishSpotlight(room, actor, card, `いぬが嗅ぎ当てたのは犯人カード! ${target.name} さんが犯人だった。探偵側の勝利!`, target, `いぬが ${target.name} さんの犯人カードを嗅ぎ当てた`);
+    finishSpotlight(room, actor, card, `いぬが嗅ぎ当てたのは犯人カード! ${target.name} さんが犯人だった。探偵側の勝利!`, target, `いぬが ${target.name} さんの犯人カードを嗅ぎ当てた`, reveal);
     broadcast(room);
     later(room, d(room, 'resultHold'), () => detectiveWin(room, target));
     return;
   }
-  finishSpotlight(room, actor, card, `いぬが嗅ぎ当てたのは「${G.cname(drawn.type)}」。犯人ではなかったので、そのカードは ${target.name} さんの手札に戻った。`, target, `いぬが嗅ぎ当てたのは ${G.cname(drawn.type)} で、${target.name} さんの手札に戻った`);
+  finishSpotlight(room, actor, card, `いぬが嗅ぎ当てたのは「${G.cname(drawn.type)}」。犯人ではなかったので、そのカードは ${target.name} さんの手札に戻った。`, target, `いぬが嗅ぎ当てたのは ${G.cname(drawn.type)} で、${target.name} さんの手札に戻った`, reveal);
   finishEffect(room, actor);
 }
 

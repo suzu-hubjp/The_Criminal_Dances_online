@@ -26,6 +26,7 @@ const CONFIRM_LABEL = { play: 'このカードを出す', infoChoose: 'このカ
 let ws = null, S = null, myId = null, session = null;
 let selectedCardId = null, secretShownFor = null;
 let reconnectAttempt = null;
+let lastRevealKey = null; // スポットライトの公開カード (フリップ) を同じ公開で二度アニメーションしないため
 
 try { session = JSON.parse(localStorage.getItem('hannin-session') || 'null'); } catch { session = null; }
 
@@ -75,7 +76,7 @@ function connect() {
       }
       showError(m.message); return;
     }
-    if (m.type === 'state') { S = m; render(); }
+    if (m.type === 'state') { const prev = S; const cap = captureRects(); S = m; render(); runAnimations(prev, m, cap); }
   };
   ws.onclose = () => { $('connState').textContent = '(切断 — 再接続中…)'; setTimeout(connect, 1500); };
 }
@@ -97,7 +98,7 @@ function showError(msg) {
 function cardHtml(type, opts = {}) {
   const c = CARDS[type];
   const art = (typeof cardArtSvg === 'function') ? cardArtSvg(type) : '';
-  return `<div class="gcard ${opts.big ? 'big' : ''} ${opts.pick ? 'pickable' : ''} ${opts.sel ? 'sel' : ''} ${opts.cant ? 'cant' : ''}" ${opts.cardId != null ? `data-card="${opts.cardId}"` : ''} title="${esc(c.name)} (${esc(c.effect)}): ${esc(c.short)}">
+  return `<div class="gcard ${opts.big ? 'big' : ''} ${opts.mini ? 'mini' : ''} ${opts.pick ? 'pickable' : ''} ${opts.sel ? 'sel' : ''} ${opts.cant ? 'cant' : ''}" data-type="${type}" ${opts.cardId != null ? `data-card="${opts.cardId}"` : ''} title="${esc(c.name)} (${esc(c.effect)}): ${esc(c.short)}">
 <div class="cardhead"><span class="nm" style="color:${c.color}">${esc(c.name)}</span></div>
 <div class="art">${art}</div>
 <div class="effchip" style="background:${c.color}">${esc(c.effect)}</div>
@@ -148,6 +149,190 @@ ${S.isHost && p.isCpu ? `<button class="btn small" data-rmcpu="${p.id}">削除</
   $('btnStart').disabled = S.players.length < 3;
 }
 function playerName(id) { const p = S.players.find(x => x.id === id); return p ? p.name : ''; }
+
+/* ---------- テーブルUI (パパヨー外部版方式) ----------
+   中央に伏せ札の山 (使われなかった余りカード) を置き、各プレイヤーの場札スロットを
+   人数に応じた正多角形の頂点位置に配置する。頂点を結ぶ枠線・面は描かない。
+   自分は常に最下点、席順に時計回り。スロットにはそのプレイヤーが直近に出したカードを表示する。
+   左パネルの捨て札一覧 (全履歴の精査用) は別にそのまま残してある。 */
+const SLOT_COLORS = ['#b8860b', '#3f6fb5', '#4f9e6b', '#e0564b', '#7a5fb0', '#3f8f8a', '#d97c1e', '#7d8aa5'];
+function renderTable() {
+  const box = $('tableArea');
+  if (!box) return;
+  if (S.phase !== 'playing' && S.phase !== 'gameEnd') { box.innerHTML = ''; return; }
+  const n = S.players.length;
+  const myIdx = Math.max(0, S.players.findIndex(p => p.id === S.youId));
+  const aW = box.clientWidth || 880, aH = box.clientHeight || 430;
+  const radius = Math.min(aW * 0.40, aH * 0.32);
+  const cur = S.players.find(p => p.id === S.currentId);
+  let html = `<div class="deck-pile" id="deckPile"><div class="pile-card"></div><div class="pile-label">伏せ札 (余り)<br><b>${S.unusedCount != null ? S.unusedCount : 0} 枚</b></div></div>`;
+  html += `<div class="center-info">${S.phase === 'gameEnd' ? '決着!' : `${S.round}周目${cur ? ` ・ ${esc(cur.name)} さんの番` : ''}`}</div>`;
+  for (let k = 0; k < n; k++) {
+    const p = S.players[(myIdx + k) % n];
+    const ang = (90 + k * (360 / n)) * Math.PI / 180;
+    const x = (aW / 2 + radius * Math.cos(ang)) / aW * 100;
+    const y = (aH / 2 + radius * Math.sin(ang)) / aH * 100;
+    const latest = p.discards.length ? p.discards[p.discards.length - 1] : null;
+    html += `<div class="table-slot ${S.currentId === p.id && S.phase === 'playing' ? 'turn' : ''} ${p.id === S.youId ? 'me' : ''}" data-player-id="${p.id}" style="left:${x}%;top:${y}%">
+<div class="plate" style="background:${SLOT_COLORS[p.colorIdx % 8]}">${esc(p.name)}${p.id === S.youId ? ' (あなた)' : ''}</div>
+${latest ? cardHtml(latest, { mini: true }) : '<div class="slot-empty">まだ出して<br>いない</div>'}
+<div class="slot-meta">手札 ${p.handCount} 枚${p.connected || p.isCpu ? '' : ' ・ 切断中'}</div>
+</div>`;
+  }
+  box.innerHTML = html;
+}
+
+/* ---------- 移動アニメーション (ゴースト方式、パパヨー外部版の流儀) ----------
+   ゴーストは #fxLayer 上の使い捨て要素で実DOMのカードとは分離する。再描画で実カードが
+   作り直されてもゴーストだけが飛んで消えるので二重表示・消失が起きない。
+   他人のカードの移動は必ず裏面で表現し、秘密情報 (目撃者・少年・交換の中身) は一切使わない。 */
+const REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+const slotEl = pid => document.querySelector(`#tableArea .table-slot[data-player-id="${pid}"]`);
+const slotRectOf = pid => { const el = slotEl(pid); return el ? el.getBoundingClientRect() : null; };
+const handRectOf = () => { const el = $('myHand'); return el ? el.getBoundingClientRect() : null; };
+const pileRectOf = () => { const el = document.querySelector('#tableArea .pile-card'); return el ? el.getBoundingClientRect() : null; };
+function captureRects() {
+  const handByType = new Map(), slotRects = new Map(), playerRects = new Map();
+  document.querySelectorAll('#myHand .gcard[data-type]').forEach(el => {
+    const t = el.dataset.type;
+    if (!handByType.has(t)) handByType.set(t, []);
+    handByType.get(t).push(el.getBoundingClientRect());
+  });
+  document.querySelectorAll('#tableArea .table-slot[data-player-id]').forEach(el => slotRects.set(el.dataset.playerId, el.getBoundingClientRect()));
+  document.querySelectorAll('#playersBar .pcard[data-player-id]').forEach(el => playerRects.set(el.dataset.playerId, el.getBoundingClientRect()));
+  const handEl = $('myHand');
+  return { handByType, slotRects, playerRects, handRect: handEl ? handEl.getBoundingClientRect() : null };
+}
+function backFaceHtml(label) { return `<div class="card-back-face"><span>${label || '犯人は踊る'}</span></div>`; }
+function makeBackGhost(w, h) {
+  const d = document.createElement('div');
+  d.className = 'fx-card fx-back';
+  d.innerHTML = backFaceHtml();
+  d.style.width = `${w}px`; d.style.height = `${h}px`;
+  return d;
+}
+function makeFlipGhost(type, startBack, w, h) {
+  const d = document.createElement('div');
+  d.className = 'fx-card';
+  d.innerHTML = `<div class="flip-inner" ${startBack ? '' : 'style="transform:rotateY(180deg)"'}><div class="flip-face back">${backFaceHtml()}</div><div class="flip-face front">${cardHtml(type, { mini: true })}</div></div>`;
+  d.style.width = `${w}px`; d.style.height = `${h}px`;
+  return d;
+}
+/* ゴーストを from の中心から to の中心へ実際に移動させる。opts.flip で裏→表のめくりを重ねる */
+function flyGhost(el, from, to, opts = {}) {
+  if (REDUCED || !from || !to) { return; }
+  const layer = $('fxLayer'); if (!layer) return;
+  const duration = opts.duration || 420, delay = opts.delay || 0;
+  const w = el.offsetWidth || from.width || 54, h = el.offsetHeight || from.height || 76;
+  el.style.left = `${from.left + from.width / 2 - w / 2}px`;
+  el.style.top = `${from.top + from.height / 2 - h / 2}px`;
+  layer.appendChild(el);
+  const dx = (to.left + to.width / 2) - (from.left + from.width / 2);
+  const dy = (to.top + to.height / 2) - (from.top + from.height / 2);
+  const s = opts.endScale != null ? opts.endScale : Math.max(.3, Math.min(1.2, to.width / Math.max(w, 1)));
+  const anim = el.animate ? el.animate([
+    { transform: 'translate(0,0) scale(1)', opacity: 1 },
+    { transform: `translate(${dx}px,${dy}px) scale(${s})`, opacity: opts.endOpacity != null ? opts.endOpacity : 1 },
+  ], { duration, delay, easing: 'cubic-bezier(.22,.8,.32,1)', fill: 'forwards' }) : null;
+  if (opts.flip) {
+    const inner = el.querySelector('.flip-inner');
+    if (inner && inner.animate) {
+      inner.animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(180deg)' }],
+        { duration: Math.round(duration * .45), delay: delay + Math.round(duration * .5), easing: 'ease-out', fill: 'forwards' });
+    } else if (inner) {
+      setTimeout(() => { inner.style.transform = 'rotateY(180deg)'; }, delay + Math.round(duration * .5));
+    }
+  }
+  const done = () => el.remove();
+  if (anim) { anim.onfinish = done; anim.oncancel = done; }
+  setTimeout(done, delay + duration + 200); // 保険: 終了イベントが来なくても必ず消す
+}
+window.addEventListener('resize', () => { const l = $('fxLayer'); if (l) l.innerHTML = ''; });
+
+function spotlightKey(s) { return s && s.spotlight ? `${s.turnNo}:${s.spotlight.playerId}:${s.spotlight.cardType}` : ''; }
+function historyKey(s) { const h = s && s.history && s.history[0]; return h ? `${h.turnNo}:${h.playerId}:${h.cardType}` : ''; }
+function posOf(pid, next, cap) {
+  if (pid === next.youId) return handRectOf() || (cap && cap.handRect);
+  return slotRectOf(pid) || (cap && cap.slotRects.get(pid)) || (cap && cap.playerRects.get(pid));
+}
+function runAnimations(prev, next, cap) {
+  if (!prev || REDUCED || !next || next.phase !== 'playing') return;
+  try {
+    // 手番移行パルス
+    if (next.currentId && next.currentId !== prev.currentId) {
+      const s = slotEl(next.currentId); if (s) s.classList.add('turn-pulse');
+    }
+    // 配布: 伏せ札の山 → 各プレイヤー (自分の分は手札エリアへ)
+    if (prev.phase !== 'playing') dealAnim(next);
+    // 出す: 新しいスポットライト = 新しく出たカード
+    if (next.spotlight && spotlightKey(next) !== spotlightKey(prev)) playAnim(next, cap);
+    // 交換系: 履歴の先頭が新しく増えたら、その効果の移動を裏面ゴーストで表す
+    const hk = historyKey(next), pk = historyKey(prev);
+    if (hk && hk !== pk) {
+      const h = next.history[0];
+      if (h.cardType === 'info') infoAnim(next, cap);
+      else if (h.cardType === 'rumor') rumorAnim(next, cap);
+      else if (h.cardType === 'trade' && h.targetId) tradeAnim(next, cap, h);
+    }
+  } catch (e) { /* アニメーションの失敗でゲーム表示を止めない */ }
+}
+function dealAnim(next) {
+  const pile = pileRectOf(); if (!pile) return;
+  const from = { left: pile.left, top: pile.top, width: pile.width, height: pile.height };
+  next.players.forEach((p, order) => {
+    const dest = p.id === next.youId ? handRectOf() : slotRectOf(p.id);
+    if (!dest) return;
+    const count = p.id === next.youId ? 4 : 3; // 他人の分は間引く
+    for (let i = 0; i < count; i++) {
+      const g = makeBackGhost(46, 66);
+      const to = { left: dest.left + dest.width / 2 - 23 + ((i % 3) - 1) * 10, top: dest.top + dest.height / 2 - 33, width: 46, height: 66 };
+      flyGhost(g, from, to, { duration: 430, delay: i * 75 + order * 45, endScale: .8, endOpacity: 0 });
+    }
+  });
+}
+function playAnim(next, cap) {
+  const sp = next.spotlight;
+  const slot = slotEl(sp.playerId); if (!slot) return;
+  const real = slot.querySelector('.gcard'); if (!real) return;
+  const to = real.getBoundingClientRect();
+  let from = null;
+  if (sp.playerId === next.youId) {
+    const list = cap.handByType.get(sp.cardType);
+    from = (list && list[0]) || cap.handRect;
+  } else {
+    from = cap.slotRects.get(sp.playerId) || cap.playerRects.get(sp.playerId);
+  }
+  if (!from) return;
+  const isMe = sp.playerId === next.youId;
+  const g = makeFlipGhost(sp.cardType, !isMe, Math.max(46, Math.min(from.width || 66, 96)), Math.max(66, Math.min(from.height || 92, 128)));
+  real.style.visibility = 'hidden';
+  flyGhost(g, from, to, { duration: 380, flip: !isMe });
+  setTimeout(() => { real.style.visibility = ''; }, 420);
+}
+function infoAnim(next, cap) {
+  const n = next.players.length;
+  next.players.forEach((p, i) => {
+    const left = next.players[(i + 1) % n];
+    const src = posOf(p.id, next, cap), dest = posOf(left.id, next, cap);
+    if (!src || !dest) return;
+    flyGhost(makeBackGhost(46, 66), src, dest, { duration: 460, delay: i * 40, endScale: .8, endOpacity: 0 });
+  });
+}
+function rumorAnim(next, cap) {
+  const n = next.players.length;
+  next.players.forEach((p, i) => {
+    const right = next.players[(i - 1 + n) % n];
+    const src = posOf(right.id, next, cap), dest = posOf(p.id, next, cap);
+    if (!src || !dest) return;
+    flyGhost(makeBackGhost(46, 66), src, dest, { duration: 460, delay: i * 40, endScale: .8, endOpacity: 0 });
+  });
+}
+function tradeAnim(next, cap, h) {
+  const a = posOf(h.playerId, next, cap), b = posOf(h.targetId, next, cap);
+  if (!a || !b) return;
+  flyGhost(makeBackGhost(46, 66), a, b, { duration: 480, endScale: .85, endOpacity: 0 });
+  flyGhost(makeBackGhost(46, 66), b, a, { duration: 480, delay: 90, endScale: .85, endOpacity: 0 });
+}
 function playable(card, a) {
   if (!a || a.kind !== 'play') return true;
   if (a.opening) return card.type === 'first';
@@ -168,20 +353,31 @@ function renderGame() {
 
   // 左: プレイヤー一覧と捨て札 (種類名の文字ラベルを出した順に)
   $('playersBar').innerHTML = S.players.map(p => `
-<div class="pcard ${S.currentId === p.id && S.phase === 'playing' ? 'turn' : ''}">
+<div class="pcard ${S.currentId === p.id && S.phase === 'playing' ? 'turn' : ''}" data-player-id="${p.id}">
 <span class="nm">${esc(p.name)}</span> ${p.isCpu ? '<span class="tag">CPU</span>' : ''} ${p.id === S.youId ? '<span class="tag">あなた</span>' : ''} ${p.plotter ? '<span class="tag plotter">たくらみ済み (犯人側)</span>' : ''}
 <div class="meta">手札 ${p.handCount} 枚${p.connected || p.isCpu ? '' : ' / 切断中'}</div>
 <div class="discards"><span class="dlabel">捨て札 (出した順):</span> ${p.discards.length ? p.discards.map((t, i) => `<span class="dchip">${i + 1}. ${esc(cname(t))}</span>`).join('') : '<span class="meta">なし</span>'}</div>
 </div>`).join('');
 
+  renderTable();
+
   // 中央: スポットライト
   const sp = S.spotlight;
+  let revealHtml = '';
+  if (sp && sp.reveal) {
+    const rKey = `${S.turnNo}:${sp.playerId}:${sp.reveal.fromId}:${sp.reveal.type}`;
+    const anim = rKey !== lastRevealKey;
+    lastRevealKey = rKey;
+    revealHtml = `<div class="reveal-box"><div class="reveal-label">公開されたカード (${esc(sp.reveal.fromName)} さんの手札から)</div>
+<div class="flip-card ${anim ? 'anim' : 'settled'}"><div class="flip-inner"><div class="flip-face back"><span>犯人は<br>踊る</span></div><div class="flip-face front">${cardHtml(sp.reveal.type)}</div></div></div>
+<div class="reveal-name">${esc(cname(sp.reveal.type))}</div></div>`;
+  } else if (!sp) lastRevealKey = null;
   $('spotlightArea').innerHTML = sp ? `
 ${cardHtml(sp.cardType, { big: true })}
 <div><div class="who">いま出たカード — ${esc(sp.playerName)} さん</div>
 <div><b>${esc(cname(sp.cardType))}</b></div>
 <span class="spotlight-effect" style="background:${CARDS[sp.cardType].color}">${esc(CARDS[sp.cardType].effect)}</span>
-<div class="result">${esc(sp.text)}${sp.waiting ? '<br><span style="color:var(--muted)">効果を解決中…</span>' : ''}</div></div>`
+<div class="result">${esc(sp.text)}${sp.waiting ? '<br><span style="color:var(--muted)">効果を解決中…</span>' : ''}</div></div>${revealHtml}`
     : '<div class="who">まだ誰もカードを出していないよ</div>';
 
   renderAction();
@@ -295,7 +491,7 @@ function renderAction() {
     el.innerHTML = `<div class="resultbox"><div class="winner">🏆 勝者: ${winners.length ? esc(winners.join('、')) : 'なし'}</div>
 <div class="losers">敗者: ${losers.length ? esc(losers.join('、')) : 'なし'}</div>
 <p class="hint">${esc(S.endReason || '')}</p>
-${(S.finalHands || []).map(fh => `<div>${esc(playerName(fh.playerId))}: 残り手札 ${fh.types.length ? fh.types.map(t => esc(cname(t))).join('・') : '(なし)'} / 捨て札 ${fh.discards.length ? fh.discards.map(t => esc(cname(t))).join('・') : 'なし'}</div>`).join('')}
+${(S.finalHands || []).map(fh => `<div>${esc(playerName(fh.playerId))}: 残り手札 ${fh.types.length ? fh.types.map((t, i) => `<span class="reveal-chip" style="background:${CARDS[t].color};animation-delay:${i * 110}ms">${esc(cname(t))}</span>`).join('') : '(なし)'} / 捨て札 ${fh.discards.length ? fh.discards.map(t => esc(cname(t))).join('・') : 'なし'}</div>`).join('')}
 <div class="row">${S.isHost ? '<button class="btn primary" id="btnAgain">もう一局</button><button class="btn" id="btnLobby">ロビーへ戻る</button>' : '<span class="hint">ホストの操作待ち…</span>'}</div></div>`;
     if (S.isHost) {
       $('btnAgain').addEventListener('click', () => send({ type: 'start' }));

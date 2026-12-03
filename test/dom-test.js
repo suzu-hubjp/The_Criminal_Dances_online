@@ -10,7 +10,11 @@
    - 自分の手札が下部バーに常時表示されること
    - ゲーム画面下部に試合全体のルール (.game-rules) が常時表示されること
    - 試合中に古い部屋への再接続エラーが割り込んでも、ゲーム画面に「部屋が見つかりません」が出ない/残らないこと
-   テスト高速化のため、create メッセージにだけ fast:true を差し込む WebSocket ラッパを使う。 */
+   - テーブルUI: 人数分の多角形スロットがあり自分が最下点、中央に伏せ札の山 (余り枚数) があること、
+     出したカードがスロットに表示されること、左の捨て札表示が残っていること
+   - いぬで引いたカードがフリップ (.flip-card) で公開されること (固定配札シナリオ)
+   テスト高速化のため、create メッセージにだけ fast:true を差し込む WebSocket ラッパを使う。
+   固定配札シナリオ用に、次回 create へ riggedHands/riggedStart を差し込む仕組み (nextRig) も使う。 */
 const { spawn } = require('child_process');
 const path = require('path');
 let JSDOM, WS;
@@ -39,9 +43,17 @@ async function main() {
   server.stderr.on('data', d => process.stderr.write(`[server] ${d}`));
   await sleep(900);
 
+  let nextRig = null; // 次の create にだけ固定配札を差し込む (シナリオ用)
   class TestWS extends WS {
     send(data) {
-      try { const o = JSON.parse(data); if (o && o.type === 'create') { o.fast = true; data = JSON.stringify(o); } } catch {}
+      try {
+        const o = JSON.parse(data);
+        if (o && o.type === 'create') {
+          o.fast = true;
+          if (nextRig) { o.riggedHands = nextRig.hands; o.riggedStart = nextRig.start; nextRig = null; }
+          data = JSON.stringify(o);
+        }
+      } catch {}
       super.send(data);
     }
   }
@@ -96,6 +108,22 @@ async function main() {
     doc.querySelector('#btnStart').click();
     await waitFor(() => doc.querySelectorAll('#myHand .gcard').length >= 1, '手札が配られる');
     ok(!!doc.querySelector('.myhand-bar'), '自分の手札の下部固定バー (.myhand-bar) がある');
+    console.log('== テーブルUI (多角形配置・伏せ札の山) ==');
+    {
+      const slots = [...doc.querySelectorAll('#tableArea .table-slot')];
+      ok(slots.length === 4, `多角形スロットが人数分 (4) ある (${slots.length})`);
+      const myId2 = dom.window.eval('myId');
+      const mine = slots.find(s => s.dataset.playerId === myId2);
+      ok(!!mine, '自分のスロットがある');
+      if (mine) {
+        const myTop = parseFloat(mine.style.top);
+        ok(slots.every(s => parseFloat(s.style.top) <= myTop), `自分のスロットが最下点にある (top=${mine.style.top})`);
+      }
+      const pile = doc.querySelector('#tableArea #deckPile');
+      ok(!!pile, 'テーブル中央に伏せ札の山 (#deckPile) がある');
+      ok(pile && pile.textContent.includes('16'), `伏せ札の山に余り枚数 (4人なら16枚) が表示される (${pile ? pile.textContent.replace(/\s+/g, ' ') : ''})`);
+      ok(!!doc.querySelector('#fxLayer'), 'アニメーション用レイヤー (#fxLayer) がある');
+    }
 
     let artChecked = false, selEffectSeen = false, spotlightArtSeen = false;
     let strayDone = false, roomErrSeenInGame = false, historyChecked = false;
@@ -152,10 +180,46 @@ async function main() {
     ok(historyChecked, 'プレイ履歴の構造化表示を確認した');
     const dchips = [...doc.querySelectorAll('#playersBar .dchip')];
     ok(dchips.length > 0 && dchips.every(d => /^\d+\. /.test(d.textContent.trim())), `捨て札が種類名の文字ラベル (番号付き) で表示されている (${dchips.length}枚分)`);
+    ok(dchips.length > 0, '左パネルの捨て札表示がテーブルUI追加後も残っている');
+    const slotCards = [...doc.querySelectorAll('#tableArea .table-slot .gcard')];
+    ok(slotCards.length > 0, `出したカードがテーブル上のスロットに表示されている (${slotCards.length}スロット分)`);
+    ok(slotCards.every(c => c.dataset.type), 'スロットのカードに種類 (data-type) が付いている');
     ok(!doc.body.textContent.includes('手札にありません'), '「手札にありません」エラーが出ていない');
     ok(strayDone, '試合中の再接続割り込みチェックを実施した');
     ok(!roomErrSeenInGame && !doc.querySelector('#gameError').textContent.includes('部屋が見つかりません'), '試合開始から決着まで、ゲーム画面に「部屋が見つかりません」が出ていない');
     dom.window.close();
+
+    console.log('== いぬの公開フリップ (固定配札シナリオ) ==');
+    {
+      nextRig = { hands: [['dog'], ['culprit'], ['alibi']], start: 0 };
+      const domC = await JSDOM.fromURL(BASE + '/', {
+        resources: 'usable', runScripts: 'dangerously', pretendToBeVisual: true,
+        beforeParse(window) { window.WebSocket = TestWS; },
+      });
+      const docC = domC.window.document;
+      await waitFor(() => docC.querySelectorAll('#effectList .effrow').length === 12, 'ページCの初期描画');
+      docC.querySelector('#inpName').value = 'フリップ検証';
+      docC.querySelector('#btnCreate').click();
+      await waitFor(() => !docC.querySelector('#screen-lobby').classList.contains('hidden'), 'ページCのロビー表示');
+      docC.querySelector('#btnAddCpu').click(); docC.querySelector('#btnAddCpu').click();
+      await waitFor(() => docC.querySelectorAll('#lobbyPlayers .seat').length === 3, 'ページCで3席そろう');
+      docC.querySelector('#btnStart').click();
+      await waitFor(() => docC.querySelector('#myHand .gcard.pickable'), 'ページCでいぬが出せる手番', 30000);
+      docC.querySelector('#myHand .gcard.pickable').click();
+      await waitFor(() => docC.querySelector('#btnConfirm'), 'ページCで確定ボタンが出る');
+      docC.querySelector('#btnConfirm').click();
+      await waitFor(() => docC.querySelector('#actionArea [data-target]'), 'ページCで対象選択が出る', 30000);
+      docC.querySelector('#actionArea [data-target]').click(); // 最初の対象 = 犯人持ちのCPU
+      const flip = await waitFor(() => docC.querySelector('#spotlightArea .flip-card'), 'いぬの公開カードがフリップ要素で出る', 30000);
+      ok(!!flip, 'いぬで引いたカードが .flip-card (めくる演出) で公開された');
+      ok(flip.classList.contains('anim') || flip.classList.contains('settled'), 'フリップ要素に anim/settled クラスが付いている');
+      const front = flip.querySelector('.flip-face.front .gcard');
+      ok(!!front && front.dataset.type === 'culprit', `公開された面が犯人カードになっている (${front ? front.dataset.type : 'なし'})`);
+      ok(!!flip.querySelector('.flip-face.back'), 'フリップ要素に裏面 (.flip-face.back) がある');
+      await waitFor(() => docC.querySelector('#actionArea .resultbox .winner'), 'ページCでも決着する', 30000);
+      ok(true, 'フリップ公開のあとゲームが決着まで進んだ');
+      domC.window.close();
+    }
   } finally {
     server.kill();
   }
