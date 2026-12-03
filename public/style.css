@@ -160,7 +160,22 @@ input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(-
   border:3px solid #fffdf6}
 .pile-label{margin-top:7px;font-size:.74rem;font-weight:700;color:var(--muted);line-height:1.45}
 .pile-label b{color:var(--text);font-size:.9rem}
-.center-info{position:absolute;left:50%;top:8px;transform:translateX(-50%);z-index:2;background:#fffdf7;border:2px solid var(--accent-soft);border-radius:999px;padding:4px 14px;font-size:.85rem;font-weight:800;color:#6b5410;box-shadow:0 3px 10px rgba(120,100,40,.18);white-space:nowrap}
+/* 周回/手番と事件タイトルはテーブル外の専用行に通常フローで置く (テーブル内の絶対配置だと最上点スロットと重なるため) */
+.game-meta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.meta-chip{background:#fffdf7;border:2px solid var(--accent-soft);border-radius:999px;padding:4px 14px;font-size:.85rem;font-weight:800;color:#6b5410;white-space:nowrap}
+.event-title{font-weight:900;font-size:1rem;color:#8e1414;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.result-event{font-weight:900;color:#8e1414;margin:2px 0 6px}
+/* 事件名入力フォーム */
+.event-form h3{margin:4px 0 6px}
+.event-form input{width:100%;max-width:430px;font-size:1.05rem}
+/* 事件名スプラッシュ (決まった瞬間に全員の画面へ大きく表示) */
+.event-splash{position:fixed;inset:0;background:rgba(70,52,16,.55);display:flex;align-items:center;justify-content:center;z-index:80;cursor:pointer;padding:16px}
+.splash-card{background:var(--panel);border:3px solid var(--accent);border-radius:18px;padding:30px 38px;text-align:center;max-width:720px;box-shadow:0 14px 44px rgba(60,44,8,.4);animation:splashPop .45s cubic-bezier(.2,1.4,.4,1) both}
+.splash-sub{font-size:1.15rem;font-weight:900;color:var(--accent);letter-spacing:.25em;margin-bottom:8px}
+.splash-title{font-size:2.1rem;font-weight:900;line-height:1.4;color:#8e1414;word-break:break-all}
+.splash-note{margin-top:12px;color:var(--muted);font-size:.85rem}
+@keyframes splashPop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+@media (prefers-reduced-motion: reduce){.splash-card{animation:none}}
 /* カードの裏面 (ゴースト/フリップ共通) */
 .card-back-face{width:100%;height:100%;border-radius:inherit;display:flex;align-items:center;justify-content:center;text-align:center;
   background:radial-gradient(circle at 50% 50%, #ffe9a8 0 13%, transparent 14%),repeating-linear-gradient(45deg,#8e1414 0 9px,#a52a2a 9px 18px);
@@ -198,7 +213,6 @@ input{background:#fff;border:1px solid var(--line);border-radius:8px;color:var(-
 .table-area.compact .table-slot{width:112px}
 .table-area.compact .table-slot .gcard.mini{width:56px;min-height:80px}
 .table-area.compact .table-slot .slot-empty{width:56px;height:80px}
-.table-area.compact .center-info{font-size:.78rem;padding:3px 10px}
 
 /* ===== スマホ表示 (body.ui-mobile) =====
    切り替えは body へのクラス付け替え (+テーブルスロット位置の再計算) だけで行う。
@@ -223,6 +237,9 @@ body.ui-mobile .table-slot .gcard.mini{width:54px;min-height:78px}
 body.ui-mobile .table-slot .slot-empty{width:54px;height:78px}
 body.ui-mobile .table-slot .plate{font-size:.72rem;max-width:104px}
 body.ui-mobile .myhand-bar .gcard{width:78px;min-height:110px}
+body.ui-mobile .splash-title{font-size:1.5rem}
+body.ui-mobile .splash-card{padding:22px 20px}
+body.ui-mobile .event-title{white-space:normal}
 @media(max-width:1023px){
   body:not(.ui-mobile) .pc-grid{grid-template-columns:220px minmax(0,1fr) 280px}
 }

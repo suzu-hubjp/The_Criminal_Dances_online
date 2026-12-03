@@ -90,7 +90,9 @@ function autoPlay(client) {
     const key = `${s.turnNo}|${a.kind}|${s.yourHand.map(c => c.id).join(',')}`;
     if (key === lastKey) return;
     lastKey = key;
-    if (a.kind === 'play') {
+    if (a.kind === 'eventName') {
+      client.send({ type: 'setEventName', name: 'テスト連続殺人事件' });
+    } else if (a.kind === 'play') {
       let c;
       if (a.opening) c = s.yourHand.find(x => x.type === 'first');
       else c = s.yourHand.find(x => x.type !== 'first' && !(x.type === 'culprit' && s.yourHand.length > 1)) || s.yourHand[0];
@@ -124,8 +126,26 @@ function idOf(client, name) {
   const p = client.lastState.players.find(x => x.name === name);
   return p && p.id;
 }
+/* ゲーム開始直後の事件名フェーズを片付ける。自分が第一発見者なら入力し、
+   CPU/他の人間が第一発見者の場合は決まるまで待つ (CPUはプリセットから自動決定)。 */
+async function settleEventName(client, name) {
+  let sent = false;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 20000) {
+    const s = client.lastState;
+    if (s && s.eventName) return s;
+    if (!sent && s && s.action && s.action.kind === 'eventName') {
+      client.send({ type: 'setEventName', name: name || 'テスト連続殺人事件' });
+      sent = true;
+    }
+    await sleep(50);
+  }
+  throw new Error(`timeout: 事件名が決まらない (${client.name})`);
+}
+
 /* 指定した種類のカードを出す。必要なら対象選択と秘密確認も続けて行う */
 async function humanPlay(client, type, opts = {}) {
+  await settleEventName(client);
   const from = client.states.length;
   const s = await client.waitNewState(from, st => st.action && st.action.kind === 'play' && st.yourHand.some(c => c.type === type), `${client.name} が ${type} を出せる手番`);
   client.send({ type: 'play', cardId: s.yourHand.find(c => c.type === type).id });
@@ -156,6 +176,16 @@ async function main() {
       if (n === 8) ok(G.TYPES.every(t => counts[t] === full[t]), '8人用は全32枚をそのまま使う');
       ok(new Set(deck.map(c => c.id)).size === deck.length, `${n}人用デッキのカードIDが一意`);
     }
+  }
+
+  console.log('== ユニット: 事件名サニタイズ/プリセット ==');
+  {
+    ok(G.EVENT_PRESETS.length >= 10, `プリセット事件名が10個以上ある (${G.EVENT_PRESETS.length}個)`);
+    ok(G.EVENT_PRESETS.every(n => [...n].length <= 30), 'プリセットは全て30文字以内');
+    ok(G.sanitizeEventName('  〇〇連続殺人事件  ') === '〇〇連続殺人事件', 'サニタイズで前後の空白が落ちる');
+    ok(G.sanitizeEventName('事\n件\t名') === '事件名', 'サニタイズで制御文字が除去される');
+    ok([...G.sanitizeEventName('あ'.repeat(40))].length === 30, 'サニタイズで30文字に丸められる');
+    ok(G.sanitizeEventName(null) === '', 'null は空文字になる');
   }
 
   const server = spawn('node', [path.join(__dirname, '..', 'server.js')], {
@@ -337,6 +367,7 @@ async function main() {
       const code = await makeRoom(a, { hands: [['dog'], ['culprit'], ['alibi']], start: 0 });
       const jb = await joinRoom(b, code); await joinRoom(c, code);
       a.send({ type: 'start' });
+      await settleEventName(a);
       const sA = await a.waitState(s => s.action && s.action.kind === 'play', 'Aの手番');
       a.send({ type: 'play', cardId: String(sA.yourHand.find(x => x.type === 'dog').id) }); // 文字列で送る
       const sT = await a.waitState(s => s.action && s.action.kind === 'target', '文字列IDでも対象選択に進む', 30000);
@@ -364,6 +395,97 @@ async function main() {
       const s = await guest2.waitState(s => s.players.length === 2, '状態が復元された');
       ok(!!s, '再接続後にロビー状態が届く');
       host.close(); guest2.close();
+    }
+
+    console.log('== 事件名フェーズ: 第一発見者だけが設定できる / 全員に配信 / 再接続で見える ==');
+    {
+      const a = new Client('A'); const b = new Client('B'); const c = new Client('C');
+      const code = await makeRoom(a, { hands: [['first', 'citizen'], ['alibi'], ['culprit']], start: 0 });
+      await joinRoom(b, code); await joinRoom(c, code);
+      a.send({ type: 'start' });
+      const naming = await a.waitState(s => s.eventNaming && s.action && s.action.kind === 'eventName', 'Aに事件名入力フェーズが届く');
+      ok(naming.eventNaming.holderName === 'A', '第一発見者 (A) が事件名の入力者になっている');
+      ok(!naming.eventName, '決まるまでは事件名は未設定');
+      const bState = await b.waitState(s => !!s.eventNaming, 'Bにも入力中フェーズが見える');
+      ok(bState.eventNaming.holderName === 'A' && !bState.action, 'Bには待機用の情報だけ届き、入力アクションは届かない');
+      b.send({ type: 'setEventName', name: '他人の事件' });
+      await b.waitFor(m => m.type === 'error' && m.reqType === 'setEventName', 'Bの設定リクエストはエラーになる');
+      ok(true, '第一発見者以外が設定しようとするとサーバーがエラーで弾く');
+      await sleep(250);
+      ok(!a.lastState.eventName, '他人のリクエストでは事件名は決まっていない');
+      a.send({ type: 'setEventName', name: '〇〇連続殺人事件' });
+      const setA = await a.waitState(s => s.eventName === '〇〇連続殺人事件', 'Aに事件名が配信される');
+      ok(!!setA && setA.eventSeq >= 1, '事件名「〇〇連続殺人事件」が設定され eventSeq が進んだ');
+      const setB = await b.waitState(s => s.eventName === '〇〇連続殺人事件', 'Bにも事件名が配信される');
+      const setC = await c.waitState(s => s.eventName === '〇〇連続殺人事件', 'Cにも事件名が配信される');
+      ok(!!setB && !!setC, '事件名は全員に配信される (公開情報)');
+      const tokenB = b.joined.token;
+      b.close(); await sleep(300);
+      const b2 = new Client('B');
+      await b2.connect();
+      b2.send({ type: 'reconnect', code, token: tokenB });
+      await b2.waitFor(m => m.type === 'joined', 'Bが再接続する');
+      const rs = await b2.waitState(s => s.eventName === '〇〇連続殺人事件', '再接続後に事件名が見える');
+      ok(!!rs, '再接続したプレイヤーにも現在の事件名が見える');
+      a.close(); b2.close(); c.close();
+    }
+
+    console.log('== 事件名フェーズ: CPUが第一発見者ならプリセットから自動で決まる ==');
+    {
+      const host = new Client('ホスト');
+      const code = await makeRoom(host, { hands: [['citizen'], ['first', 'alibi'], ['culprit']], start: 1 });
+      host.send({ type: 'addCpu' }); host.send({ type: 'addCpu' });
+      await host.waitState(s => s.players.length === 3, '3人揃った (人間1+CPU2)');
+      host.send({ type: 'start' });
+      const s = await host.waitState(st => !!st.eventName, 'CPUが事件名を自動決定する', 20000);
+      ok(G.EVENT_PRESETS.includes(s.eventName), `CPUの事件名はプリセットから選ばれた (${s.eventName})`);
+      const prog = await host.waitState(st => !st.eventNaming, '事件名フェーズが終わる');
+      ok(!!prog, '事件名が決まった後に通常の手番進行へ進んだ');
+      host.close();
+    }
+
+    console.log('== 事件名フェーズ: 空欄/おまかせはプリセットになる / HTML文字列は文字列として保持 ==');
+    {
+      const a = new Client('A'); const b = new Client('B'); const c = new Client('C');
+      const code = await makeRoom(a, { hands: [['first'], ['alibi'], ['culprit']], start: 0 });
+      await joinRoom(b, code); await joinRoom(c, code);
+      a.send({ type: 'start' });
+      await a.waitState(s => s.action && s.action.kind === 'eventName', 'Aの入力フェーズ');
+      a.send({ type: 'setEventName', name: '' });
+      const s1 = await a.waitState(st => !!st.eventName, '空欄でプリセットが決まる');
+      ok(G.EVENT_PRESETS.includes(s1.eventName), `空欄で決定するとプリセット事件名になる (${s1.eventName})`);
+      a.send({ type: 'backToLobby' });
+      await a.waitState(s => s.phase === 'lobby', 'ロビーへ戻る');
+      a.send({ type: 'start' });
+      await a.waitState(s => s.action && s.action.kind === 'eventName', '再戦でもAの入力フェーズになる');
+      a.send({ type: 'setEventName', random: true });
+      const s2 = await a.waitState(st => !!st.eventName && st.eventSeq > s1.eventSeq, 'おまかせでプリセットが決まる');
+      ok(G.EVENT_PRESETS.includes(s2.eventName), `おまかせ (random) でもプリセット事件名になる (${s2.eventName})`);
+      a.send({ type: 'backToLobby' });
+      await a.waitState(s => s.phase === 'lobby', '再びロビーへ戻る');
+      a.send({ type: 'start' });
+      await a.waitState(s => s.action && s.action.kind === 'eventName', '3戦目もAの入力フェーズになる');
+      a.send({ type: 'setEventName', name: '<script>alert(1)</script>事件' });
+      const s3 = await a.waitState(st => !!st.eventName, 'HTML文字列でも事件名が決まる');
+      ok(s3.eventName === '<script>alert(1)</script>事件', 'サーバーは事件名を文字列データとして保持する (表示側のエスケープで無害化される前提)');
+      a.close(); b.close(); c.close();
+    }
+
+    console.log('== 事件名フェーズ中も中断投票が機能する ==');
+    {
+      const a = new Client('A'); const b = new Client('B'); const c = new Client('C');
+      const code = await makeRoom(a, { hands: [['first'], ['alibi'], ['culprit']], start: 0 });
+      await joinRoom(b, code); await joinRoom(c, code);
+      a.send({ type: 'start' });
+      await a.waitState(s => !!s.eventNaming, '事件名入力フェーズに入る');
+      a.send({ type: 'proposeAbort' });
+      const v = await a.waitState(s => !!s.abortVote, '入力フェーズ中に中断投票が始まる');
+      ok(v.abortVote.voterIds.length === 3, '入力フェーズ中も投票対象は人間3人');
+      b.send({ type: 'voteAbort', agree: true });
+      c.send({ type: 'voteAbort', agree: true });
+      const lobby = await a.waitState(s => s.phase === 'lobby', '全員同意でロビーへ', 30000);
+      ok(!!lobby && !lobby.eventName, '入力フェーズ中の中断でロビーに戻り、事件名はクリアされた');
+      a.close(); b.close(); c.close();
     }
 
     console.log('== 部屋の解散 ==');

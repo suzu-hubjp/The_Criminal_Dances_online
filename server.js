@@ -72,6 +72,7 @@ function currentRound(room) { return Math.floor(room.plays / room.players.length
 function viewerAction(room, viewer) {
   const a = room.action;
   if (!a || !viewer) return null;
+  if (a.kind === 'eventName' && a.playerId === viewer.id) return { kind: 'eventName' };
   if (a.kind === 'play' && a.playerId === viewer.id) return { kind: 'play', opening: !!a.opening };
   if (a.kind === 'target' && a.playerId === viewer.id) return { kind: 'target', cardType: a.card.type, purpose: a.purpose };
   if (a.kind === 'infoPass' && a.participants.includes(viewer.id) && a.selections[viewer.id] == null)
@@ -95,6 +96,13 @@ function publicState(room, viewer) {
     })),
     log: room.log, history: room.history,
     spotlight: room.spotlight,
+    // 事件名は公開情報 (秘密保持の対象外)。eventSeq はゲームごとに単調増加し、クライアントのスプラッシュ再表示防止に使う
+    eventName: room.eventName || null,
+    eventSeq: room.eventSeq || 0,
+    eventNaming: room.action && room.action.kind === 'eventName' ? {
+      holderId: room.action.playerId,
+      holderName: (room.players.find(p => p.id === room.action.playerId) || {}).name || '',
+    } : null,
     unusedCount: room.unusedCount != null ? room.unusedCount : null,
     currentId: room.phase === 'playing' && room.game ? room.players[room.game.current].id : null,
     turnNo: room.plays + 1,
@@ -149,6 +157,7 @@ const ABORT_COOLDOWN_MS = 30000;
 function resetGameState(room) {
   room.game = null; room.action = null; room.secret = null;
   room.pendingAck = new Set(); room.afterAck = null;
+  room.eventName = null; // eventSeq はスプラッシュ再表示防止のためリセットしない (ルーム内で単調増加)
   room.spotlight = null; room.unusedCount = null; room.winners = null; room.losers = null; room.endReason = null;
   room.history = []; room.plays = 0;
   room.players.forEach(p => { p.hand = []; p.discards = []; p.plotter = false; p.aiKnowCulprit = null; });
@@ -268,11 +277,43 @@ function startGame(room, rig) {
   room.phase = 'playing';
   room.action = null; room.secret = null; room.pendingAck = new Set(); room.afterAck = null;
   room.spotlight = null; room.winners = null; room.losers = null; room.endReason = null;
+  room.eventName = null;
   if (room.unusedCount == null) room.unusedCount = 0;
   room.history = []; room.log = []; room.plays = 0; room.abortVote = null; room.notice = null;
   addLog(room, `ゲーム開始! ${n}人で対戦。犯人カードは誰かの手の中にある…。`);
   if (opening) addLog(room, `${room.players[startIdx].name} さんが第一発見者を持っているので、その人から事件発生でスタート。`);
+  beginEventNaming(room);
+}
+
+/* ---------- 事件名フェーズ (実物の「第一発見者は今回の事件を考えて伝える」の再現) ----------
+   配布後、第一発見者 (開始プレイヤー) だけが事件名を決められる。決まるまで第一手番は始まらない。
+   CPU の場合はプリセットから自動選択。人間の場合は入力待ちで、切断しても再接続で継続できる。 */
+function beginEventNaming(room) {
+  const namer = room.players[room.game.current];
+  room.action = { kind: 'eventName', playerId: namer.id };
+  addLog(room, `第一発見者の ${namer.name} さんが今回の事件を考えている…。`);
+  broadcast(room);
+  if (namer.isCpu) {
+    later(room, room.fast ? 60 : 1600, () => {
+      if (room.phase !== 'playing' || !room.action || room.action.kind !== 'eventName') return;
+      applyEventName(room, namer, G.randomEventName());
+    });
+  }
+}
+function applyEventName(room, namer, name) {
+  room.eventName = name;
+  room.eventSeq = (room.eventSeq || 0) + 1;
+  room.action = null;
+  addLog(room, `事件発生! 今回の事件は「${name}」だ。第一発見者の ${namer.name} さんが事件を伝えた。`);
+  broadcast(room);
   beginTurn(room);
+}
+function setEventName(room, p, m) {
+  const a = room.action;
+  if (!a || a.kind !== 'eventName' || a.playerId !== p.id) throw new Error('今は事件名を設定できません (設定できるのは第一発見者だけです)');
+  let name = (m && m.random) ? '' : G.sanitizeEventName(m && m.name);
+  if (!name) name = G.randomEventName(); // 空欄 or おまかせ → プリセットからランダム
+  applyEventName(room, p, name);
 }
 
 function beginTurn(room) {
@@ -656,6 +697,7 @@ wss.on('connection', (ws) => {
           const room = {
             code: newCode(), players: [], phase: 'lobby', fast: !!m.fast,
             log: [], history: [], plays: 0, game: null, action: null,
+            eventName: null, eventSeq: 0,
             secret: null, pendingAck: new Set(), afterAck: null,
             spotlight: null, winners: null, losers: null, endReason: null,
             timers: new Set(), closed: false, dissolved: false,
@@ -709,6 +751,7 @@ wss.on('connection', (ws) => {
           myRoom.abortVote = null; myRoom.abortCooldownUntil = 0; myRoom.notice = null;
           startGame(myRoom, myRoom.rig); break;
         }
+        case 'setEventName': if (!me || !myRoom) throw new Error('部屋に入っていません'); setEventName(myRoom, me, m); break;
         case 'play': if (!me || !myRoom) throw new Error('部屋に入っていません'); playCard(myRoom, me, m.cardId); break;
         case 'target': if (!me || !myRoom) throw new Error('部屋に入っていません'); chooseTarget(myRoom, me, m.playerId); break;
         case 'infoChoose': if (!me || !myRoom) throw new Error('部屋に入っていません'); infoChoose(myRoom, me, m.cardId); break;

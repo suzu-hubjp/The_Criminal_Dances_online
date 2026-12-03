@@ -27,6 +27,32 @@ let ws = null, S = null, myId = null, session = null;
 let selectedCardId = null, secretShownFor = null;
 let reconnectAttempt = null;
 let lastRevealKey = null; // スポットライトの公開カード (フリップ) を同じ公開で二度アニメーションしないため
+let lastSplashKey = null; // 事件名スプラッシュを同じゲームで二度出さないため (再接続時は localStorage でも判定)
+
+/* ---------- 事件名スプラッシュ ----------
+   事件名が決まったら全員の画面に大きく表示する。同じゲーム (code:eventSeq) では1回だけ。
+   再接続・再読み込みで再表示しないよう、表示済みキーを localStorage にも残す。
+   事件名は textContent で入れるので、HTML/スクリプトとして実行されることはない。 */
+function maybeShowEventSplash(st) {
+  if (!st || !st.eventName || !st.eventSeq) return;
+  const key = `${st.code}:${st.eventSeq}`;
+  if (lastSplashKey === key) return;
+  lastSplashKey = key;
+  let seen = null;
+  try { seen = localStorage.getItem('hannin-splash-seen'); } catch {}
+  if (seen === key) return;
+  try { localStorage.setItem('hannin-splash-seen', key); } catch {}
+  showEventSplash(st.eventName);
+}
+function showEventSplash(name) {
+  const root = $('splashRoot');
+  if (!root) return;
+  root.innerHTML = `<div class="event-splash" id="eventSplash"><div class="splash-card"><div class="splash-sub">事件発生!</div><div class="splash-title" id="splashTitle"></div><div class="splash-note">第一発見者が伝えた今回の事件 — クリックで閉じる</div></div></div>`;
+  $('splashTitle').textContent = name;
+  const close = () => { clearTimeout(root._splashTimer); root.innerHTML = ''; };
+  $('eventSplash').addEventListener('click', close);
+  root._splashTimer = setTimeout(close, 3000);
+}
 
 try { session = JSON.parse(localStorage.getItem('hannin-session') || 'null'); } catch { session = null; }
 
@@ -61,22 +87,27 @@ function connect() {
     }
     if (m.type === 'error') {
       if (m.reqType === 'reconnect') {
-        /* 再接続の失敗は「いま入っている部屋」と無関係な場合がある (解散済みの古いセッション等)。
-           試行したのが今の部屋/今のセッションと違うものなら、表示もセッション破棄もしない。 */
+        /* 自動再接続の失敗では赤字エラーを一切出さない (ゼノ版で2度起きて最終的に直した仕様)。
+           - 試行したのが今の部屋/今のセッションと違うもの (古い別部屋の割り込み等) なら、表示もセッション破棄もしない。
+           - 今のセッションに対する失敗でも、未入室 (ページを開いただけ) なら無言でセッション記録を破棄するだけ。
+             トップ画面に「部屋が見つかりません」を出すのは手動 join の失敗時だけ (下の通常エラー経路)。
+           - 入室中に部屋が消えていた場合もトップへ戻すが赤字は出さない (解散は roomDissolved の専用通知で届く)。
+           セッションを破棄するので、接続し直しても再接続を繰り返す無限リトライにはならない。 */
         const attempted = reconnectAttempt; reconnectAttempt = null;
         const aboutOtherRoom = attempted && S && attempted.code !== S.code;
         const aboutStaleSession = attempted && session && (attempted.code !== session.code || attempted.token !== session.token);
         if (aboutOtherRoom || aboutStaleSession) return;
         session = null; localStorage.removeItem('hannin-session');
-        S = null; myId = null; selectedCardId = null;
-        $('roomInfo').classList.add('hidden');
-        show('screen-home');
-        showError(m.message);
+        if (S) {
+          S = null; myId = null; selectedCardId = null;
+          $('roomInfo').classList.add('hidden');
+          show('screen-home');
+        }
         return;
       }
       showError(m.message); return;
     }
-    if (m.type === 'state') { const prev = S; const cap = captureRects(); S = m; render(); runAnimations(prev, m, cap); }
+    if (m.type === 'state') { const prev = S; const cap = captureRects(); S = m; render(); runAnimations(prev, m, cap); maybeShowEventSplash(m); }
   };
   ws.onclose = () => { $('connState').textContent = '(切断 — 再接続中…)'; setTimeout(connect, 1500); };
 }
@@ -190,9 +221,9 @@ function renderTable() {
   const aW = box.clientWidth || 880, aH = box.clientHeight || 430;
   const geom = tableGeom(aW, aH);
   box.classList.toggle('compact', geom.compact);
-  const cur = S.players.find(p => p.id === S.currentId);
   let html = `<div class="deck-pile" id="deckPile"><div class="pile-card"></div><div class="pile-label">伏せ札 (余り)<br><b>${S.unusedCount != null ? S.unusedCount : 0} 枚</b></div></div>`;
-  html += `<div class="center-info">${S.phase === 'gameEnd' ? '決着!' : `${S.round}周目${cur ? ` ・ ${esc(cur.name)} さんの番` : ''}`}</div>`;
+  /* 周回/手番の表示はテーブル内に出さない。テーブル上部中央に絶対配置すると最上点スロットの
+     ネームプレートと物理的に重なって見にくくなるため、テーブル外の専用行 (.game-meta) に移した。 */
   for (let k = 0; k < n; k++) {
     const p = S.players[(myIdx + k) % n];
     const ang = (90 + k * (360 / n)) * Math.PI / 180;
@@ -381,10 +412,20 @@ function renderGame() {
   const a = S.action;
   let status;
   if (S.phase === 'gameEnd') status = '決着! 結果は中央を見てね';
+  else if (S.eventNaming) status = (a && a.kind === 'eventName')
+    ? '第一発見者はあなた。今回の事件名を考えて、下の入力欄から伝えてね'
+    : `${S.eventNaming.holderName} さんが今回の事件を考え中…`;
   else if (a) status = `あなたの番: ${{ play: a.opening ? '第一発見者を出して事件発生!' : '出すカードを選んでね', target: '誰に使う? 対象を選んでね', infoChoose: '情報操作: 左隣へ渡すカードを1枚選んでね', tradeGive: '取り引き: 相手に渡すカードを1枚選んでね', tradeReceive: '取り引き: 相手に渡すカードを1枚選んでね' }[a.kind] || ''}`;
   else if (cur) status = `${cur.name} さんの番${cur.isCpu ? ' (CPUが考え中…ゆっくり進むよ)' : ''} — ${S.round}周目`;
   else status = '進行中…';
   $('statusBar').textContent = status;
+
+  // 周回/手番チップと事件タイトルは、テーブル外の専用行 (.game-meta) に通常フローで表示する。
+  // テーブル内の絶対配置だと最上点スロットと重なるため。textContent で入れるので事件名もエスケープ不要で安全。
+  const chip = $('roundTurnChip');
+  if (chip) chip.textContent = S.phase === 'gameEnd' ? '決着!' : (S.eventNaming ? '事件名を入力中…' : `${S.round}周目 ・ ${cur ? `${cur.name} さんの番` : '進行中'}`);
+  const titleEl = $('eventTitle');
+  if (titleEl) titleEl.textContent = S.eventName ? `今回の事件: 「${S.eventName}」` : '今回の事件: 第一発見者が考え中…';
 
   // 左: プレイヤー一覧と捨て札 (種類名の文字ラベルを出した順に)
   $('playersBar').innerHTML = S.players.map(p => `
@@ -528,6 +569,7 @@ function renderAction() {
     const winners = (S.winners || []).map(playerName);
     const losers = (S.losers || []).map(playerName);
     el.innerHTML = `<div class="resultbox"><div class="winner">🏆 勝者: ${winners.length ? esc(winners.join('、')) : 'なし'}</div>
+${S.eventName ? `<div class="result-event">今回の事件: 「${esc(S.eventName)}」</div>` : ''}
 <div class="losers">敗者: ${losers.length ? esc(losers.join('、')) : 'なし'}</div>
 <p class="hint">${esc(S.endReason || '')}</p>
 ${(S.finalHands || []).map(fh => `<div>${esc(playerName(fh.playerId))}: 残り手札 ${fh.types.length ? fh.types.map((t, i) => `<span class="reveal-chip" style="background:${CARDS[t].color};animation-delay:${i * 110}ms">${esc(cname(t))}</span>`).join('') : '(なし)'} / 捨て札 ${fh.discards.length ? fh.discards.map(t => esc(cname(t))).join('・') : 'なし'}</div>`).join('')}
@@ -538,7 +580,28 @@ ${(S.finalHands || []).map(fh => `<div>${esc(playerName(fh.playerId))}: 残り�
     }
     return;
   }
+  if (a && a.kind === 'eventName') {
+    /* 事件名入力フォーム。状態が再送されても入力中の文字を消さないよう、既にフォームがあれば作り直さない */
+    if (el.dataset.mode === 'eventName' && $('eventNameInput')) return;
+    el.dataset.mode = 'eventName';
+    el.innerHTML = `<div class="event-form"><h3>今回の事件を考えて伝えよう</h3>
+<p class="hint">第一発見者のあなたが、この事件の名前を決められます。決めると全員の画面に大きく表示され、このゲームのタイトルになります。</p>
+<input id="eventNameInput" maxlength="30" placeholder="例: 〇〇連続殺人事件">
+<div class="row"><button class="btn primary" id="btnEventSet">この事件名で決定</button><button class="btn" id="btnEventRandom">おまかせ (ランダム)</button></div>
+<p class="hint">30文字まで。空欄で決定すると「おまかせ」と同じくランダムな事件名になります。</p></div>`;
+    $('btnEventSet').addEventListener('click', () => send({ type: 'setEventName', name: $('eventNameInput').value }));
+    $('btnEventRandom').addEventListener('click', () => send({ type: 'setEventName', random: true }));
+    $('eventNameInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); send({ type: 'setEventName', name: $('eventNameInput').value }); }
+    });
+    return;
+  }
+  if (el.dataset.mode) el.dataset.mode = '';
   if (!a) {
+    if (S.eventNaming) {
+      el.innerHTML = `<p class="hint">第一発見者の ${esc(S.eventNaming.holderName)} さんが事件を考え中… 決まったら全員の画面にバチッと表示されるよ。</p>`;
+      return;
+    }
     if (S.infoProgress) {
       const waiting = S.infoProgress.waitingIds.map(playerName).join('、');
       el.innerHTML = `<p class="hint">情報操作の選択待ち… まだ選んでいない人: ${esc(waiting || 'なし')}</p>`;

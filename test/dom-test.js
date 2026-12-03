@@ -17,6 +17,11 @@
      手札バーの折りたたみトグルが機能し、たたんでも種類名サマリーがDOMに残ること
    - UI切り替え (PC/スマホ): トグル20回連打後も選択状態が保たれ、確定操作でゲームが進行できること
      (パパヨーの連打バグ回帰テスト。切り替えはクラス付け替え+スロット位置再計算のみが前提)
+   - 周回/手番表示がテーブル外 (.game-meta) にあり最上点スロットと重ならないこと (幾何計算でも検証)
+   - 事件名フェーズ: 第一発見者がタイピングで事件名を決め、スプラッシュ表示→ゲーム中タイトル→結果画面に残ること、
+     HTML文字列が実行されず文字列として表示されること (XSSエスケープ)
+   - 回帰テスト: 古いセッションの自動再接続失敗ではトップに赤字エラーが出ずセッションだけ破棄され、
+     手動 join の失敗では赤字エラーが出ること (ゼノ版で再発したバグの切り分け)
    テスト高速化のため、create メッセージにだけ fast:true を差し込む WebSocket ラッパを使う。
    固定配札シナリオ用に、次回 create へ riggedHands/riggedStart を差し込む仕組み (nextRig) も使う。 */
 const { spawn } = require('child_process');
@@ -88,7 +93,7 @@ async function main() {
       ok(rulesText.includes(kw), `ルールに「${kw}」の説明がある`);
     }
 
-    console.log('== 本当に部屋が無いセッション (正規のエラー経路) ==');
+    console.log('== 回帰テスト: 古いセッションの自動再接続失敗はトップに赤字を出さない / 手動join失敗では出す ==');
     {
       const domB = await JSDOM.fromURL(BASE + '/', {
         resources: 'usable', runScripts: 'dangerously', pretendToBeVisual: true,
@@ -96,10 +101,20 @@ async function main() {
       });
       const docB = domB.window.document;
       await waitFor(() => { try { return domB.window.eval('ws && ws.readyState') === 1; } catch { return false; } }, 'ページBのWebSocket接続');
+      // 解散済み/消えた部屋の古いセッションを持った状態でトップ画面を開く (= ページ読み込み時の自動再接続が失敗する状況)
       domB.window.eval(`session = { code: 'ZZZZ', token: 'stale-token' }; localStorage.setItem('hannin-session', JSON.stringify(session)); connect();`);
-      await waitFor(() => docB.querySelector('#homeError').textContent.includes('部屋が見つかりません'), 'ページBでトップにエラー表示');
-      ok(!docB.querySelector('#screen-home').classList.contains('hidden'), '部屋が無い場合はトップ画面に留まる');
-      ok(domB.window.eval('localStorage.getItem("hannin-session")') === null, '存在しない部屋のセッションは破棄される');
+      await waitFor(() => domB.window.eval('localStorage.getItem("hannin-session")') === null, '古いセッションが破棄される', 15000);
+      await sleep(600); // エラーが遅れて表示される場合も拾えるよう少し待つ
+      ok(!docB.querySelector('#homeError').textContent.includes('部屋が見つかりません'),
+        `自動再接続の失敗ではトップ画面に赤字エラーが出ない (homeError="${docB.querySelector('#homeError').textContent}")`);
+      ok(docB.querySelector('#homeError').textContent.trim() === '', 'トップ画面のエラー欄は空のまま');
+      ok(!docB.querySelector('#screen-home').classList.contains('hidden'), 'トップ画面に留まっている');
+      ok(domB.window.eval('localStorage.getItem("hannin-session")') === null, '存在しない部屋のセッションは無言で破棄される (無限リトライにならない)');
+      // 手動で存在しないコードを入力して参加した場合は、赤字エラーが出なければならない
+      docB.querySelector('#inpCode').value = 'ZZZZ';
+      docB.querySelector('#btnJoin').click();
+      await waitFor(() => docB.querySelector('#homeError').textContent.includes('部屋が見つかりません'), '手動join失敗でエラー表示', 15000);
+      ok(true, '手動でルームコードを入力して参加に失敗した場合は赤字エラーが出る');
       domB.window.close();
     }
 
@@ -148,14 +163,47 @@ async function main() {
       ok(pile && pile.textContent.includes('16'), `伏せ札の山に余り枚数 (4人なら16枚) が表示される (${pile ? pile.textContent.replace(/\s+/g, ' ') : ''})`);
       ok(!!doc.querySelector('#fxLayer'), 'アニメーション用レイヤー (#fxLayer) がある');
     }
+    console.log('== 重なり検証: 周回/手番表示はテーブル外にあり最上点スロットと重ならない ==');
+    {
+      ok(!doc.querySelector('#tableArea .center-info'), 'テーブル内に周回/手番チップ (.center-info) が存在しない');
+      const chip = doc.querySelector('#roundTurnChip');
+      ok(!!chip, '周回/手番チップ (#roundTurnChip) がある');
+      ok(!!chip && !doc.querySelector('#tableArea').contains(chip), 'チップはテーブル外 (通常フロー) にあり、スロットと重なりようがない');
+      ok(!!chip && /周目|入力中|決着/.test(chip.textContent), `チップに周回/手番の情報が表示されている (${chip ? chip.textContent : ''})`);
+      const titleEl = doc.querySelector('#eventTitle');
+      ok(!!titleEl && !doc.querySelector('#tableArea').contains(titleEl), '事件タイトル (#eventTitle) もテーブル外にある');
+      /* 幾何検証 (app.js の tableGeom と同じ半幅・半高でスロット矩形を計算する):
+         旧配置のチップ想定矩形 (上部中央 top:8 / 高さ30 / 幅260) は最上点スロットと重なることを再現し、
+         新配置では全スロット矩形が箱内に収まり、かつテーブル内に重なる表示要素自体が無いことを確認する。 */
+      let allInside = true, oldOverlapSeen = false;
+      for (const [w, h] of [[880, 430], [700, 500], [480, 470], [400, 403], [560, 340], [880, 600]]) {
+        const g = dom.window.eval(`tableGeom(${w}, ${h})`);
+        const halfW = g.compact ? 58 : 66, halfH = g.compact ? 68 : 80;
+        for (let n = 3; n <= 8; n++) {
+          for (let k = 0; k < n; k++) {
+            const ang = (90 + k * (360 / n)) * Math.PI / 180;
+            const cx = w / 2 + g.rx * Math.cos(ang), cy = h / 2 + g.ry * Math.sin(ang);
+            if (cx - halfW < 0 || cx + halfW > w || cy - halfH < 0 || cy + halfH > h) allInside = false;
+            const chipRect = { x1: w / 2 - 130, x2: w / 2 + 130, y1: 8, y2: 38 };
+            if (cx - halfW < chipRect.x2 && cx + halfW > chipRect.x1 && cy - halfH < chipRect.y2 && cy + halfH > chipRect.y1) oldOverlapSeen = true;
+          }
+        }
+      }
+      ok(oldOverlapSeen, '旧配置 (テーブル上部中央の絶対配置チップ) では最上点スロットと重なるケースがあることを幾何計算で再現した');
+      ok(allInside, '人数3〜8人・複数サイズで全スロット矩形がテーブル箱内に収まる (新配置では重なる表示要素がテーブル内に無い)');
+    }
 
     let artChecked = false, selEffectSeen = false, spotlightArtSeen = false, uiSpamDone = false;
     let strayDone = false, roomErrSeenInGame = false, historyChecked = false;
+    let eventTitleChecked = false, splashSeen = false;
     const t0 = Date.now();
     let winner = null;
     while (Date.now() - t0 < 150000) {
       winner = doc.querySelector('#actionArea .resultbox .winner');
       if (winner) break;
+      if (doc.querySelector('#eventSplash')) splashSeen = true;
+      const titleEl2 = doc.querySelector('#eventTitle');
+      if (titleEl2 && titleEl2.textContent.includes('今回の事件:') && !titleEl2.textContent.includes('考え中')) eventTitleChecked = true;
       if (doc.querySelector('#gameError').textContent.includes('部屋が見つかりません')) roomErrSeenInGame = true;
       if (!strayDone && doc.querySelectorAll('#myHand .gcard').length >= 1) {
         strayDone = true;
@@ -176,6 +224,13 @@ async function main() {
       }
       const ack = doc.querySelector('#btnAck');
       if (ack) { ack.click(); await sleep(150); continue; }
+      const evSet = doc.querySelector('#btnEventSet');
+      if (evSet) {
+        // 自分が第一発見者の場合の事件名入力フェーズ: 入力して決定する
+        const inp = doc.querySelector('#eventNameInput');
+        if (inp && !inp.value) inp.value = 'DOMテスト連続事件';
+        evSet.click(); await sleep(250); continue;
+      }
       const handCards = [...doc.querySelectorAll('#myHand .gcard')];
       if (handCards.length && !artChecked) {
         artChecked = true;
@@ -215,6 +270,9 @@ async function main() {
       await sleep(250);
     }
     ok(!!winner, `クリック操作だけでゲームが決着まで到達した ${winner ? `(${winner.textContent.trim()})` : ''}`);
+    ok(eventTitleChecked, '事件名がゲーム中タイトルとして常時表示された (#eventTitle)');
+    ok(splashSeen, '事件名が決まった時にスプラッシュ (#eventSplash) が表示された');
+    ok(doc.querySelector('#actionArea .resultbox').textContent.includes('今回の事件'), '結果画面にも事件名が表示されている');
     ok(selEffectSeen, 'カード選択時に効果詳細ボックスが表示された');
     ok(spotlightArtSeen, 'スポットライトのカードにもイラストが入っている');
     ok(historyChecked, 'プレイ履歴の構造化表示を確認した');
@@ -244,6 +302,21 @@ async function main() {
       docC.querySelector('#btnAddCpu').click(); docC.querySelector('#btnAddCpu').click();
       await waitFor(() => docC.querySelectorAll('#lobbyPlayers .seat').length === 3, 'ページCで3席そろう');
       docC.querySelector('#btnStart').click();
+      console.log('== 事件名入力とスプラッシュ / XSSエスケープ (ページC) ==');
+      await waitFor(() => docC.querySelector('#eventNameInput'), 'ページCで事件名入力欄が出る', 30000);
+      ok(!!docC.querySelector('#btnEventRandom'), '事件名入力に「おまかせ」ボタンがある');
+      const xssName = '<b>太字</b>連続事件';
+      docC.querySelector('#eventNameInput').value = xssName;
+      docC.querySelector('#btnEventSet').click();
+      const splash = await waitFor(() => docC.querySelector('#eventSplash'), '事件名スプラッシュが出る', 30000);
+      ok(!!splash, '事件名が決まるとスプラッシュが大きく表示される');
+      const stEl = docC.querySelector('#splashTitle');
+      ok(!!stEl && stEl.textContent === xssName, 'スプラッシュの事件名が入力した文字列そのままで表示される');
+      ok(!!stEl && stEl.children.length === 0 && !docC.querySelector('#eventSplash b'), '事件名のHTMLは実行されず文字列として表示される (XSSエスケープ)');
+      await waitFor(() => docC.querySelector('#eventTitle').textContent.includes(xssName), '事件タイトルが常時表示される', 30000);
+      ok(docC.querySelector('#eventTitle').textContent.includes('今回の事件'), '事件名がゲーム中タイトルとして常時表示されている');
+      docC.querySelector('#eventSplash').click(); // クリックでも閉じられる
+      ok(!docC.querySelector('#eventSplash'), 'スプラッシュはクリックで閉じられる');
       await waitFor(() => docC.querySelector('#myHand .gcard.pickable'), 'ページCでいぬが出せる手番', 30000);
       docC.querySelector('#myHand .gcard.pickable').click();
       await waitFor(() => docC.querySelector('#btnConfirm'), 'ページCで確定ボタンが出る');
@@ -258,6 +331,8 @@ async function main() {
       ok(!!flip.querySelector('.flip-face.back'), 'フリップ要素に裏面 (.flip-face.back) がある');
       await waitFor(() => docC.querySelector('#actionArea .resultbox .winner'), 'ページCでも決着する', 30000);
       ok(true, 'フリップ公開のあとゲームが決着まで進んだ');
+      ok(docC.querySelector('#actionArea .resultbox').textContent.includes('<b>太字</b>連続事件'), '結果画面にも事件名が表示される');
+      ok(!docC.querySelector('#actionArea .resultbox b'), '結果画面でも事件名のHTMLは実行されていない');
       domC.window.close();
     }
   } finally {
