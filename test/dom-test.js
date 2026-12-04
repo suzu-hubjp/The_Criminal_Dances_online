@@ -22,6 +22,8 @@
      HTML文字列が実行されず文字列として表示されること (XSSエスケープ)
    - 回帰テスト: 古いセッションの自動再接続失敗ではトップに赤字エラーが出ずセッションだけ破棄され、
      手動 join の失敗では赤字エラーが出ること (ゼノ版で再発したバグの切り分け)
+   - ヘッダーのルールボタン: モーダルが開閉 (ボタン/背景/Esc) でき、全文が表示され、開閉後も操作が継続できること
+   - 目撃者の閲覧表示: 相手の手札4枚が横スクロール可能なコンテナ (.secret-cards, overflow-x:auto) に全て描画されること
    テスト高速化のため、create メッセージにだけ fast:true を差し込む WebSocket ラッパを使う。
    固定配札シナリオ用に、次回 create へ riggedHands/riggedStart を差し込む仕組み (nextRig) も使う。 */
 const { spawn } = require('child_process');
@@ -118,6 +120,28 @@ async function main() {
       domB.window.close();
     }
 
+    console.log('== ルールボタン (ヘッダーのタイトル横) ==');
+    {
+      const rulesBtn = doc.querySelector('.topbar #btnRules');
+      ok(!!rulesBtn, 'ヘッダーにルールボタン (#btnRules) がある');
+      rulesBtn.click();
+      const rmodal = doc.querySelector('#rulesRoot .rules-modal');
+      ok(!!rmodal, 'ルールボタンでモーダルが開く');
+      ok(!!rmodal && rmodal.textContent.includes('探偵側の勝ち') && rmodal.textContent.includes('情報操作') && rmodal.textContent.includes('秘密情報'),
+        'ルールモーダルに下部と同じ全文 (目的・勝敗/効果/秘密情報) が表示される');
+      doc.querySelector('#btnRulesClose').click();
+      ok(!doc.querySelector('#rulesRoot .rules-modal'), '閉じるボタンでルールモーダルが閉じる');
+      rulesBtn.click();
+      ok(!!doc.querySelector('#rulesRoot .rules-modal'), 'もう一度開ける');
+      doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      ok(!doc.querySelector('#rulesRoot .rules-modal'), 'Escキーでルールモーダルが閉じる');
+      rulesBtn.click();
+      const ov = doc.querySelector('#rulesRoot .rules-overlay');
+      ov.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+      ok(!doc.querySelector('#rulesRoot .rules-modal'), '背景タップ (クリック) でもルールモーダルが閉じる');
+      ok(!doc.querySelector('#screen-home').classList.contains('hidden'), 'ルールの開閉後もトップ画面のまま (ゲーム状態に影響しない)');
+    }
+
     console.log('== 実DOMクリックで通しプレイ ==');
     doc.querySelector('#inpName').value = 'DOMテスト';
     doc.querySelector('#btnCreate').click();
@@ -194,7 +218,7 @@ async function main() {
     }
 
     let artChecked = false, selEffectSeen = false, spotlightArtSeen = false, uiSpamDone = false;
-    let strayDone = false, roomErrSeenInGame = false, historyChecked = false;
+    let strayDone = false, roomErrSeenInGame = false, historyChecked = false, rulesGameDone = false;
     let eventTitleChecked = false, splashSeen = false;
     const t0 = Date.now();
     let winner = null;
@@ -214,6 +238,15 @@ async function main() {
         dom.window.eval(`session = ${saved}; connect();`);
         await sleep(700);
         ok(!doc.querySelector('#gameError').textContent.includes('部屋が見つかりません'), '正常な再接続の後もゲーム画面にエラーが残っていない');
+        continue;
+      }
+      if (!rulesGameDone && doc.querySelectorAll('#myHand .gcard').length >= 1) {
+        rulesGameDone = true;
+        doc.querySelector('#btnRules').click();
+        ok(!!doc.querySelector('#rulesRoot .rules-modal'), 'ゲーム中でもルールボタンでモーダルが開く');
+        doc.querySelector('#btnRulesClose').click();
+        ok(!doc.querySelector('#rulesRoot .rules-modal') && doc.querySelectorAll('#myHand .gcard').length >= 1,
+          'ゲーム中にルールを開閉しても手札表示がそのまま残り、操作が継続できる');
         continue;
       }
       if (doc.querySelector('#spotlightArea .gcard .art svg')) spotlightArtSeen = true;
@@ -334,6 +367,47 @@ async function main() {
       ok(docC.querySelector('#actionArea .resultbox').textContent.includes('<b>太字</b>連続事件'), '結果画面にも事件名が表示される');
       ok(!docC.querySelector('#actionArea .resultbox b'), '結果画面でも事件名のHTMLは実行されていない');
       domC.window.close();
+    }
+
+    console.log('== 目撃者の閲覧表示: 4枚でも横スクロールで全部見られる (固定配札シナリオ) ==');
+    {
+      const fs = require('fs');
+      const cssText = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
+      ok(/\.secret-cards\s*\{[^}]*overflow-x\s*:\s*auto/.test(cssText), 'スタイルシートで .secret-cards に overflow-x: auto が指定されている');
+      nextRig = { hands: [['witness'], ['culprit', 'alibi', 'dog', 'detective'], ['citizen']], start: 0 };
+      const domD = await JSDOM.fromURL(BASE + '/', {
+        resources: 'usable', runScripts: 'dangerously', pretendToBeVisual: true,
+        beforeParse(window) { window.WebSocket = TestWS; },
+      });
+      const docD = domD.window.document;
+      await waitFor(() => docD.querySelectorAll('#effectList .effrow').length === 12, 'ページDの初期描画');
+      docD.querySelector('#inpName').value = '目撃者検証';
+      docD.querySelector('#btnCreate').click();
+      await waitFor(() => !docD.querySelector('#screen-lobby').classList.contains('hidden'), 'ページDのロビー表示');
+      docD.querySelector('#btnAddCpu').click(); docD.querySelector('#btnAddCpu').click();
+      await waitFor(() => docD.querySelectorAll('#lobbyPlayers .seat').length === 3, 'ページDで3席そろう');
+      docD.querySelector('#btnStart').click();
+      // 事件名フェーズ (自分が第一発見者役): 入力して決定し、スプラッシュを閉じる
+      await waitFor(() => docD.querySelector('#eventNameInput'), 'ページDで事件名入力欄が出る', 30000);
+      docD.querySelector('#eventNameInput').value = '目撃者検証事件';
+      docD.querySelector('#btnEventSet').click();
+      await waitFor(() => docD.querySelector('#eventSplash'), 'ページDでスプラッシュが出る', 30000);
+      docD.querySelector('#eventSplash').click();
+      await waitFor(() => docD.querySelector('#myHand .gcard.pickable'), 'ページDで目撃者が出せる手番', 30000);
+      docD.querySelector('#myHand .gcard.pickable').click();
+      await waitFor(() => docD.querySelector('#btnConfirm'), 'ページDで確定ボタンが出る');
+      docD.querySelector('#btnConfirm').click();
+      await waitFor(() => docD.querySelectorAll('#actionArea [data-target]').length >= 2, 'ページDで対象選択が出る', 30000);
+      docD.querySelectorAll('#actionArea [data-target]')[0].click(); // 最初の対象 = 4枚持ちのCPU
+      await waitFor(() => docD.querySelector('#btnAck'), 'ページDで目撃者の秘密モーダルが出る', 30000);
+      const sc = docD.querySelector('.secret-cards');
+      ok(!!sc, '目撃者モーダルに横スクロール用コンテナ (.secret-cards) がある');
+      ok(!!sc && sc.querySelectorAll('.gcard').length === 4, `相手の手札4枚が全てコンテナ内に描画されている (${sc ? sc.querySelectorAll('.gcard').length : 0}枚)`);
+      ok(!!sc && domD.window.getComputedStyle(sc).overflowX === 'auto', `コンテナの computed style が overflow-x: auto になっている (${sc ? domD.window.getComputedStyle(sc).overflowX : 'なし'})`);
+      ok(!!docD.querySelector('.secret-cards .gcard') && !!docD.querySelector('.scroll-hint'), 'スクロールできることが分かるヒント表示がある');
+      docD.querySelector('#btnAck').click();
+      ok(true, '目撃者モーダルを確認ボタンで閉じられた');
+      domD.window.close();
     }
   } finally {
     server.kill();

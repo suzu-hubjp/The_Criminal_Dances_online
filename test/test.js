@@ -10,6 +10,7 @@
    - 犯人が最後の1枚で出て逃げ切ること (たくらみ無しでは犯人だけが勝者)
    - 情報操作の同時選択 (全員揃うまで進まない / 一斉に左隣へ渡る)
    - 取り引き (相手が人間の場合の選択待ち→交換成立 / 中身が第三者に漏れない)
+   - 取り引き/情報操作を最後の1枚で出すと、手札0枚で選択を求められず不成立/除外で進行し決着まで到達すること (デッドロック回帰)
    - ブラウザ経路の再現: cardId を文字列で送っても play が通ること
    - 再接続で同じ席に戻れること
    - 部屋の解散: 非ホスト不可 / 全員通知 / 旧コード・旧トークンで再入室不可 / 進行中は不可
@@ -358,6 +359,69 @@ async function main() {
       await b.waitNewState(0, st => st.yourHand.length === 1 && st.yourHand[0].type === 'citizen', 'Bが一般人を受け取る', 30000);
       ok(JSON.stringify(b.handTypes()) === JSON.stringify(['citizen']), 'Bの手札が交換で 一般人 になった');
       ok(!c.rawText().includes('"type":"dog"'), '第三者Cには交換した中身 (いぬ) が一切届いていない');
+      a.close(); b.close(); c.close();
+    }
+
+    console.log('== 取り引き: 最後の1枚で出すと不成立になって詰まらない (デッドロック回帰) ==');
+    {
+      const a = new Client('A'); const b = new Client('B'); const c = new Client('C');
+      const code = await makeRoom(a, { hands: [['citizen', 'trade'], ['alibi', 'citizen'], ['plot', 'citizen']], start: 0 });
+      await joinRoom(b, code); await joinRoom(c, code);
+      a.send({ type: 'start' });
+      await a.waitState(s => s.phase === 'playing', 'ゲーム開始');
+      await humanPlay(a, 'citizen');   // A の手札は [取り引き] だけになる
+      await humanPlay(b, 'alibi');
+      await humanPlay(c, 'plot');
+      const from = a.states.length;
+      await humanPlay(a, 'trade', { targetId: idOf(a, 'B') }); // 最後の1枚で取り引き → 出した直後 A の手札は0枚
+      const failed = await a.waitNewState(from, st => st.history.length && st.history[0].cardType === 'trade' && st.history[0].text.includes('不成立'), '取り引きが不成立として処理される', 30000);
+      ok(!!failed, '手札0枚の状態で交換カードの選択を求められず、取り引きは不成立で処理された');
+      ok(failed.log.some(l => l.text.includes('交換できるカードがないため取り引きは不成立')), '公開ログに「交換できるカードがないため取り引きは不成立」が残る');
+      ok(!a.states.some(s => s.action && (s.action.kind === 'tradeGive' || s.action.kind === 'tradeReceive')), 'A は tradeGive/tradeReceive の選択フェーズに一度も入っていない');
+      ok(!b.states.some(s => s.action && (s.action.kind === 'tradeGive' || s.action.kind === 'tradeReceive')), '相手の B も選択フェーズに入っていない');
+      await humanPlay(b, 'citizen');
+      await humanPlay(c, 'citizen');
+      const end = await a.waitState(s => s.phase === 'gameEnd', 'その後も進行して決着まで到達する', 30000);
+      ok(!!end, `不成立の後もゲームは止まらず決着した (理由: ${end.endReason})`);
+      a.close(); b.close(); c.close();
+    }
+
+    console.log('== 取り引き: CPU が最後の1枚で出しても詰まらない ==');
+    {
+      const host = new Client('ホスト');
+      const code = await makeRoom(host, { hands: [['citizen', 'citizen'], ['trade'], ['alibi', 'citizen']], start: 1 });
+      host.send({ type: 'addCpu' }); host.send({ type: 'addCpu' });
+      await host.waitState(s => s.players.length === 3, '3人揃った (人間1+CPU2)');
+      host.send({ type: 'start' });
+      const failed = await host.waitState(st => st.history.some(h => h.cardType === 'trade' && h.text.includes('不成立')), 'CPUの取り引きが不成立として処理される', 30000);
+      ok(!!failed, 'CPU が最後の1枚で取り引きを出しても不成立で処理され、進行が止まらない');
+      await sleep(600);
+      ok(!host.states.some(s => s.action && (s.action.kind === 'tradeGive' || s.action.kind === 'tradeReceive')), '人間側にも交換カードの選択フェーズは届いていない');
+      host.close();
+    }
+
+    console.log('== 情報操作: 最後の1枚で出すと本人は選択から除外され、受け取るだけで詰まらない ==');
+    {
+      const a = new Client('A'); const b = new Client('B'); const c = new Client('C');
+      const code = await makeRoom(a, { hands: [['citizen', 'info'], ['alibi', 'citizen'], ['plot', 'citizen']], start: 0 });
+      await joinRoom(b, code); await joinRoom(c, code);
+      a.send({ type: 'start' });
+      await a.waitState(s => s.phase === 'playing', 'ゲーム開始');
+      await humanPlay(a, 'citizen');   // A の手札は [情報操作] だけになる
+      await humanPlay(b, 'alibi');
+      await humanPlay(c, 'plot');
+      await humanPlay(a, 'info');      // 最後の1枚で情報操作 → A の手札は0枚
+      const sB = await b.waitState(s => s.action && s.action.kind === 'infoChoose', 'Bの情報操作の選択');
+      b.send({ type: 'infoChoose', cardId: sB.yourHand.find(x => x.type === 'citizen').id });
+      const sC = await c.waitState(s => s.action && s.action.kind === 'infoChoose', 'Cの情報操作の選択');
+      c.send({ type: 'infoChoose', cardId: sC.yourHand.find(x => x.type === 'citizen').id });
+      const got = await a.waitNewState(0, st => st.yourHand.length === 1 && st.yourHand[0].type === 'citizen', 'AがCからカードを受け取る', 30000);
+      ok(!!got, '手札0枚の A は選択待ちから除外され、C からのカードを受け取るだけで進行した');
+      ok(!a.states.some(s => s.action && s.action.kind === 'infoChoose'), 'A に情報操作の選択フェーズは届いていない');
+      const stops = [autoPlay(a), autoPlay(b), autoPlay(c)];
+      const end = await a.waitState(s => s.phase === 'gameEnd', 'その後も進行して決着まで到達する', 60000);
+      ok(!!end, `情報操作 (最後の1枚) の後もゲームは止まらず決着した (理由: ${end.endReason})`);
+      stops.forEach(f => f());
       a.close(); b.close(); c.close();
     }
 

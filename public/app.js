@@ -637,12 +637,56 @@ function renderSecret() {
   secretShownFor = key;
   let body = '';
   if (s.kind === 'witness') {
-    body = `<h2>目撃者の結果</h2><p class="hint">${esc(s.targetName)} さんの手札はこれ。あなただけ確認してね。</p><div class="handrow">${s.cards.map(c => cardHtml(c.type)).join('')}</div>`;
+    body = `<h2>目撃者の結果</h2><p class="hint">${esc(s.targetName)} さんの手札はこれ。あなただけ確認してね。</p><div class="handrow secret-cards">${s.cards.map(c => cardHtml(c.type)).join('')}</div>${s.cards.length > 2 ? '<p class="hint scroll-hint">カードは横にスクロールして全部見られるよ →</p>' : ''}`;
   } else if (s.kind === 'boy') {
     body = `<h2>少年の目撃情報</h2><p class="hint">今、犯人カードを持っているのは…</p><p class="boy-holder">${esc(s.holderName)} さん</p><p class="hint">この情報はあなたにだけ表示されています。</p>`;
   }
   root.innerHTML = `<div class="overlay"><div class="modal">${body}<div class="row"><button class="btn primary" id="btnAck">確認した (隠す)</button></div></div></div>`;
   $('btnAck').addEventListener('click', () => { root.innerHTML = ''; send({ type: 'ack' }); });
+}
+
+/* ---------- ルール表示 (ヘッダーの「ルール」ボタン) ----------
+   内容は下部の .game-rules と同一の全文リストを複製して使う (単一ソースなので文面がずれない)。
+   開閉は専用ルート (#rulesRoot) への出し入れだけで、ゲームの状態・接続・選択中のカードには
+   一切触らない (UI切り替えトグルの連打対策と同じ方針)。閉じ方はボタン/背景タップ/Esc。 */
+function openRules() {
+  const root = $('rulesRoot');
+  if (!root || root.firstChild) return;
+  const list = document.querySelector('.game-rules .rules-list');
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay rules-overlay';
+  const modal = document.createElement('div');
+  modal.className = 'modal rules-modal';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-label', 'ルール');
+  const h = document.createElement('h2');
+  h.textContent = 'ルール (試合全体)';
+  modal.appendChild(h);
+  if (list) modal.appendChild(list.cloneNode(true));
+  const row = document.createElement('div');
+  row.className = 'row';
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'btn primary';
+  closeBtn.id = 'btnRulesClose';
+  closeBtn.type = 'button';
+  closeBtn.textContent = '閉じる';
+  closeBtn.addEventListener('click', closeRules);
+  row.appendChild(closeBtn);
+  modal.appendChild(row);
+  overlay.appendChild(modal);
+  overlay.addEventListener('click', e => { if (e.target === overlay) closeRules(); });
+  root.appendChild(overlay);
+}
+function closeRules() {
+  const root = $('rulesRoot');
+  if (root) root.innerHTML = '';
+}
+function initRules() {
+  const btn = $('btnRules');
+  if (btn) btn.addEventListener('click', openRules);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeRules();
+  });
 }
 
 /* ---------- UIモード (PC表示/スマホ表示) ----------
@@ -722,4 +766,5 @@ $('dissolveNo').addEventListener('click', resetDissolveUi);
 $('dissolveYes').addEventListener('click', () => send({ type: 'dissolve' }));
 initUiMode();
 initHandBar();
+initRules();
 connect();

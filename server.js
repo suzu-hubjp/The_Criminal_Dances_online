@@ -239,6 +239,10 @@ function onPlayerDisconnected(room, player) {
     } else if (a.kind === 'tradeGive' && a.actorId === player.id) {
       const give = G.cpuGiveCard(player);
       if (give) { a.actorCardId = give.id; proceedTradeTarget(room); }
+      else {
+        const target = room.players.find(p => p.id === a.targetId);
+        if (target) failTrade(room, player, a.card, target); // 切断した本人の手札が0枚なら不成立で進める
+      }
     }
   }
 }
@@ -565,9 +569,20 @@ function checkInfoComplete(room) {
   finishEffect(room, actor);
 }
 
+/* 取り引き不成立: どちらかに交換できるカードがない場合は選択フェーズに入らず空振りで終える。
+   最後の1枚として取り引きを出すと出した人の手札は0枚になり、そのまま選択を要求すると
+   選べるカードが無くてゲームが止まってしまうための対策 (デッドロック防止)。 */
+function failTrade(room, actor, card, target) {
+  room.action = null;
+  addLog(room, `交換できるカードがないため取り引きは不成立になった (${actor.name} さんと ${target.name} さんの取り引き)。`);
+  finishSpotlight(room, actor, card, `${actor.name} さんの取り引きは不成立。交換できるカードがないため、カードの交換は行われなかった。`, target, '交換できるカードがないため取り引きは不成立');
+  finishEffect(room, actor);
+}
+
 /* 取り引き: 出した人が自分の1枚を選び、対象も自分の1枚を選んで交換する。
    対象が人間ならその選択を待つ。CPU/切断中の人間は自動選択。 */
 function startTrade(room, actor, card, target) {
+  if (!actor.hand.length || !target.hand.length) return failTrade(room, actor, card, target);
   room.action = { kind: 'tradeGive', actorId: actor.id, targetId: target.id, card, actorCardId: null, targetCardId: null };
   setSpotlight(room, actor, card, `取り引き: ${actor.name} さんが ${target.name} さんに出すカードを選んでいる…`, true);
   broadcast(room);
@@ -580,6 +595,10 @@ function tradeGive(room, p, cardId) {
   cardId = Number(cardId);
   const a = room.action;
   if (!a || a.kind !== 'tradeGive' || a.actorId !== p.id) throw new Error('今は取り引きのカード選択中ではありません');
+  if (!p.hand.length) { // 万一手札0枚で選択を求められたら不成立で進める (デッドロック防止の二重ガード)
+    const target = room.players.find(x => x.id === a.targetId);
+    if (target) return failTrade(room, p, a.card, target);
+  }
   const card = p.hand.find(c => c.id === cardId);
   if (!card) throw new Error('そのカードは手札にありません');
   a.actorCardId = cardId;
@@ -590,6 +609,7 @@ function proceedTradeTarget(room) {
   if (!a || a.kind !== 'tradeGive') return;
   const target = room.players.find(p => p.id === a.targetId);
   const actor = room.players.find(p => p.id === a.actorId);
+  if (!target || !actor || !target.hand.length) return failTrade(room, actor, a.card, target); // 相手に交換できるカードがなければ不成立で進める
   a.kind = 'tradeReceive';
   setSpotlight(room, actor, a.card, `取り引き: ${target.name} さんが出すカードを選んでいる…`, true);
   broadcast(room);
@@ -599,13 +619,19 @@ function autoTradeReceive(room) {
   const a = room.action;
   if (!a || a.kind !== 'tradeReceive') return;
   const target = room.players.find(p => p.id === a.targetId);
+  const actor = room.players.find(p => p.id === a.actorId);
   const give = target.isCpu ? G.cpuGiveCard(target) : target.hand[Math.floor(Math.random() * target.hand.length)];
   if (give) { a.targetCardId = give.id; executeTrade(room); }
+  else failTrade(room, actor, a.card, target); // 手札0枚なら自動選択もできないので不成立で進める (デッドロック防止)
 }
 function tradeReceive(room, p, cardId) {
   cardId = Number(cardId);
   const a = room.action;
   if (!a || a.kind !== 'tradeReceive' || a.targetId !== p.id) throw new Error('今は取り引きのカード選択中ではありません');
+  if (!p.hand.length) { // 相手側も手札0枚なら不成立で進める (デッドロック防止の二重ガード)
+    const actor = room.players.find(x => x.id === a.actorId);
+    if (actor) return failTrade(room, actor, a.card, p);
+  }
   const card = p.hand.find(c => c.id === cardId);
   if (!card) throw new Error('そのカードは手札にありません');
   a.targetCardId = cardId;
@@ -617,12 +643,11 @@ function executeTrade(room) {
   const target = room.players.find(p => p.id === a.targetId);
   const c1 = actor.hand.find(c => c.id === a.actorCardId);
   const c2 = target.hand.find(c => c.id === a.targetCardId);
+  if (!c1 || !c2) return failTrade(room, actor, a.card, target); // どちらかのカードが無い場合は交換したことにせず不成立にする
   room.action = null;
-  if (c1 && c2) {
-    actor.hand = actor.hand.filter(c => c.id !== c1.id); actor.hand.push(c2);
-    target.hand = target.hand.filter(c => c.id !== c2.id); target.hand.push(c1);
-    forgetCulprit(room);
-  }
+  actor.hand = actor.hand.filter(c => c.id !== c1.id); actor.hand.push(c2);
+  target.hand = target.hand.filter(c => c.id !== c2.id); target.hand.push(c1);
+  forgetCulprit(room);
   addLog(room, `${actor.name} さんと ${target.name} さんが手札を1枚ずつ交換した。`);
   finishSpotlight(room, actor, a.card, `${actor.name} さんと ${target.name} さんがカードを1枚ずつ交換した。交換した中身は公開されないよ。`, target, `${actor.name} さんと ${target.name} さんが1枚ずつ交換した (中身は非公開)`);
   finishEffect(room, actor);
