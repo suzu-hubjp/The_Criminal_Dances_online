@@ -179,6 +179,32 @@ async function main() {
     }
   }
 
+  console.log('== ユニット: カード枚数カスタマイズ (サニタイズ/カスタムデッキ) ==');
+  {
+    const def = G.defaultCardCounts();
+    ok(G.cardCountsTotal(def) === 32, 'デフォルト構成の合計は32枚');
+    const s = G.sanitizeCardCounts({ first: 9, culprit: 0, detective: '3', alibi: 99, plot: -2, trade: 2.7, citizen: 'x' });
+    ok(s.first === 1 && s.culprit === 1, '第一発見者と犯人は入力が何でも1枚に強制される');
+    ok(s.detective === 3, '文字列の枚数は整数化される');
+    ok(s.alibi === 9 && s.plot === 0, '範囲外は 0〜9 にクランプされる');
+    ok(s.trade === 2, '小数は切り捨てて整数化される');
+    ok(s.citizen === def.citizen, '数値化できない値はデフォルトに戻る');
+    ok(G.sanitizeCardCounts(null).detective === def.detective, 'null 入力はデフォルトになる');
+    const cust = G.sanitizeCardCounts({ citizen: 0, detective: 2 });
+    for (let n = 3; n <= 7; n++) {
+      const deck = G.buildDeckFor(n, cust);
+      const counts = {};
+      for (const c of deck) counts[c.type] = (counts[c.type] || 0) + 1;
+      ok(deck.length === n * 4, `カスタム構成でも ${n}人用デッキは ${n * 4} 枚`);
+      ok(!counts.citizen, `カスタム構成 (${n}人) で一般人0枚が反映される`);
+      ok((counts.detective || 0) <= 2, `カスタム構成 (${n}人) で探偵が設定枚数 (2) を超えない`);
+      ok(counts.first === 1 && counts.culprit === 1, `カスタム構成 (${n}人) でも第一発見者と犯人が必ず1枚ずつ入る`);
+      ok(G.TYPES.every(t => (counts[t] || 0) <= cust[t]), `カスタム構成 (${n}人) で全種類が設定枚数を超えない`);
+    }
+    const all = G.buildDeckFor(8, cust);
+    ok(all.length === G.cardCountsTotal(cust), '合計が人数×4以下の場合はプール全枚を使う');
+  }
+
   console.log('== ユニット: 事件名サニタイズ/プリセット ==');
   {
     ok(G.EVENT_PRESETS.length >= 10, `プリセット事件名が10個以上ある (${G.EVENT_PRESETS.length}個)`);
@@ -550,6 +576,64 @@ async function main() {
       const lobby = await a.waitState(s => s.phase === 'lobby', '全員同意でロビーへ', 30000);
       ok(!!lobby && !lobby.eventName, '入力フェーズ中の中断でロビーに戻り、事件名はクリアされた');
       a.close(); b.close(); c.close();
+    }
+
+    console.log('== カード枚数カスタマイズ: 配信/権限/固定/不足エラー/リセット/配布反映 ==');
+    {
+      const host = new Client('ホスト'); const guest = new Client('ゲスト'); const guest2 = new Client('ゲスト2');
+      const code = await makeRoom(host);
+      await joinRoom(guest, code); await joinRoom(guest2, code);
+      const s0 = await host.waitState(s => !!s.cardCounts, 'ロビー状態に cardCounts が含まれる');
+      ok(s0.cardCounts.detective === 4 && s0.cardCounts.citizen === 2, '初期設定はデフォルト構成 (探偵4・一般人2)');
+      // 非ホストの変更はサーバーが弾く
+      guest.send({ type: 'setCardCounts', counts: { citizen: 0 } });
+      await guest.waitFor(m => m.type === 'error' && m.reqType === 'setCardCounts', '非ホストの変更はエラー');
+      ok(true, '非ホストからの枚数変更リクエストはサーバーが弾く');
+      await sleep(200);
+      ok(host.lastState.cardCounts.citizen === 2, '非ホストのリクエストでは設定は変わっていない');
+      guest.send({ type: 'resetCardCounts' });
+      await guest.waitFor(m => m.type === 'error' && m.reqType === 'resetCardCounts', '非ホストのリセットもエラー');
+      ok(true, '非ホストからのデフォルトに戻すリクエストも弾かれる');
+      // ホストの変更: 固定2種を変えようとしても1に強制され、文字列も整数化される
+      host.send({ type: 'setCardCounts', counts: { first: 9, culprit: 9, citizen: '0', detective: 2 } });
+      const s1 = await host.waitState(s => s.cardCounts && s.cardCounts.detective === 2, 'ホストの変更が反映される');
+      ok(s1.cardCounts.first === 1 && s1.cardCounts.culprit === 1, '第一発見者と犯人は9と送っても1枚に強制される (無効化)');
+      ok(s1.cardCounts.citizen === 0, '一般人0枚が文字列 "0" でも反映される');
+      const s1g = await guest.waitState(s => s.cardCounts && s.cardCounts.detective === 2, 'ゲストにも設定が配信される');
+      ok(!!s1g, '設定はルームの公開情報として参加者全員に配信される');
+      // 合計不足では開始できない (サーバー側検証)
+      host.send({ type: 'setCardCounts', counts: { detective: 0, alibi: 0, plot: 0, dog: 0, boy: 0, info: 0, trade: 0, rumor: 0, witness: 0, citizen: 0 } });
+      await host.waitState(s => s.cardCounts && s.cardCounts.trade === 0, '全種類0の設定が反映される');
+      host.send({ type: 'start' });
+      const startErr = await host.waitFor(m => m.type === 'error' && m.reqType === 'start', '合計不足での開始はエラー');
+      ok(startErr.message.includes('未満'), `合計不足では開始がエラーになる (${startErr.message})`);
+      await sleep(200);
+      ok(host.lastState.phase === 'lobby', '合計不足ではゲームは開始されずロビーのまま');
+      // デフォルトに戻せる
+      host.send({ type: 'resetCardCounts' });
+      const s2 = await host.waitState(s => s.cardCounts && s.cardCounts.trade === 5 && s.cardCounts.citizen === 2, 'リセットが反映される');
+      ok(JSON.stringify(s2.cardCounts) === JSON.stringify(G.defaultCardCounts()), 'デフォルトに戻すで全種類がデフォルト構成に戻る');
+      // カスタム構成で開始し、配布結果に反映されることを決着時の全公開で検証する
+      host.send({ type: 'setCardCounts', counts: { citizen: 0, detective: 2 } });
+      await host.waitState(s => s.cardCounts && s.cardCounts.citizen === 0, '配布検証用のカスタム設定が反映される');
+      const stops = [autoPlay(host), autoPlay(guest), autoPlay(guest2)];
+      host.send({ type: 'start' });
+      const playing = await host.waitState(s => s.phase === 'playing', 'カスタム構成でゲーム開始');
+      ok(playing.unusedCount === 28 - 12, `余りカードはカスタム合計 (28枚) - 配布 (12枚) = 16枚 (実際: ${playing.unusedCount})`);
+      const end = await host.waitState(s => s.phase === 'gameEnd', 'カスタム構成でも決着まで到達', 90000);
+      const dealt = {};
+      for (const fh of end.finalHands) {
+        for (const t of fh.types) dealt[t] = (dealt[t] || 0) + 1;
+        for (const t of fh.discards) dealt[t] = (dealt[t] || 0) + 1;
+      }
+      const custCounts = G.sanitizeCardCounts({ citizen: 0, detective: 2 });
+      ok(!dealt.citizen, '配布されたカードに一般人は含まれない (0枚設定の反映)');
+      ok((dealt.detective || 0) <= 2, `配布された探偵は設定枚数以下 (${dealt.detective || 0}枚)`);
+      ok(dealt.first === 1 && dealt.culprit === 1, '配布されたカードに第一発見者と犯人が必ず1枚ずつ含まれる');
+      ok(G.TYPES.every(t => (dealt[t] || 0) <= custCounts[t]), '配布された全種類が設定枚数を超えていない');
+      ok(Object.values(dealt).reduce((a, b) => a + b, 0) === 12, '配布総数は人数×4 (12枚)');
+      stops.forEach(f => f());
+      host.close(); guest.close(); guest2.close();
     }
 
     console.log('== 部屋の解散 ==');

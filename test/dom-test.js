@@ -148,6 +148,45 @@ async function main() {
     await waitFor(() => !doc.querySelector('#screen-lobby').classList.contains('hidden'), 'ロビー表示');
     doc.querySelector('#btnAddCpu').click(); doc.querySelector('#btnAddCpu').click(); doc.querySelector('#btnAddCpu').click();
     await waitFor(() => doc.querySelectorAll('#lobbyPlayers .seat').length === 4, '4席そろう');
+    console.log('== カード枚数カスタマイズUI (ロビー・ホスト) ==');
+    {
+      const dc = doc.querySelector('#deckConfig');
+      ok(!!dc, 'ロビーにカード枚数カスタマイズUI (#deckConfig) がある');
+      ok(doc.querySelectorAll('#deckConfig .dc-row').length === 12, `枚数UIに12種類の行がある (${doc.querySelectorAll('#deckConfig .dc-row').length})`);
+      const totalEl = doc.querySelector('#deckTotal');
+      ok(!!totalEl && totalEl.textContent.includes('32枚') && totalEl.textContent.includes('16枚'),
+        `合計と必要枚数が常時表示されている (${totalEl ? totalEl.textContent.replace(/\s+/g, ' ') : ''})`);
+      const firstRow = doc.querySelector('[data-dc-row="first"]');
+      ok(!!firstRow && firstRow.textContent.includes('固定') && !firstRow.querySelector('[data-dc-inc]'),
+        '第一発見者は1枚固定と明示され、ステッパーが無い');
+      const culpritRow = doc.querySelector('[data-dc-row="culprit"]');
+      ok(!!culpritRow && culpritRow.textContent.includes('固定') && !culpritRow.querySelector('[data-dc-inc]'),
+        '犯人も1枚固定と明示され、ステッパーが無い');
+      ok(!!doc.querySelector('#btnResetCounts'), '「デフォルトに戻す」ボタンがある');
+      // ステッパーで変更すると合計表示が更新される
+      doc.querySelector('[data-dc-inc="citizen"]').click();
+      await waitFor(() => doc.querySelector('[data-dc-value="citizen"]').textContent.includes('3枚'), '一般人を3枚に変更');
+      ok(doc.querySelector('#deckTotal').textContent.includes('33枚'), '変更すると合計表示が33枚に更新される');
+      doc.querySelector('#btnResetCounts').click();
+      await waitFor(() => doc.querySelector('#deckTotal').textContent.includes('32枚'), 'デフォルトに戻すで合計32枚に戻る');
+      ok(doc.querySelector('[data-dc-value="citizen"]').textContent.includes('2枚'), 'デフォルトに戻すで一般人が2枚に戻る');
+      // 合計不足の警告と開始不可表示
+      dom.window.eval(`send({ type: 'setCardCounts', counts: { detective: 0, alibi: 0, plot: 0, dog: 0, boy: 0, info: 0, trade: 0, rumor: 0, witness: 0, citizen: 0 } })`);
+      await waitFor(() => doc.querySelector('#deckWarn'), '合計不足で警告が出る');
+      ok(doc.querySelector('#deckWarn').textContent.includes('未満') && doc.querySelector('#deckWarn').textContent.includes('開始できません'),
+        '不足時の警告に理由 (合計が未満で開始できない) が表示される');
+      ok(doc.querySelector('#btnStart').disabled, '合計不足では開始ボタンが押せない表示になる');
+      doc.querySelector('#btnResetCounts').click();
+      await waitFor(() => !doc.querySelector('#deckWarn'), 'リセットで不足警告が消える');
+      ok(!doc.querySelector('#btnStart').disabled, 'リセット後は開始ボタンが押せるようになる');
+      // 探偵0+いぬ0 のソフトな注意 (開始はブロックしない)
+      dom.window.eval(`send({ type: 'setCardCounts', counts: { detective: 0, dog: 0 } })`);
+      await waitFor(() => doc.querySelector('#deckNote'), '探偵0+いぬ0で注意表示が出る');
+      ok(doc.querySelector('#deckNote').textContent.includes('犯人を当てる手段がない'), '注意表示に「犯人を当てる手段がない」旨が出る');
+      ok(!doc.querySelector('#btnStart').disabled, 'ソフトな注意では開始はブロックされない');
+      doc.querySelector('#btnResetCounts').click();
+      await waitFor(() => !doc.querySelector('#deckNote'), 'リセットで注意表示が消える');
+    }
     doc.querySelector('#btnStart').click();
     await waitFor(() => doc.querySelectorAll('#myHand .gcard').length >= 1, '手札が配られる');
     ok(!!doc.querySelector('.myhand-bar'), '自分の手札の下部バー (.myhand-bar) がある');
@@ -408,6 +447,42 @@ async function main() {
       docD.querySelector('#btnAck').click();
       ok(true, '目撃者モーダルを確認ボタンで閉じられた');
       domD.window.close();
+    }
+
+    console.log('== カード枚数カスタマイズUI: 非ホストは読み取り専用 (ページE/F) ==');
+    {
+      const domE = await JSDOM.fromURL(BASE + '/', {
+        resources: 'usable', runScripts: 'dangerously', pretendToBeVisual: true,
+        beforeParse(window) { window.WebSocket = TestWS; },
+      });
+      const docE = domE.window.document;
+      await waitFor(() => docE.querySelectorAll('#effectList .effrow').length === 12, 'ページEの初期描画');
+      docE.querySelector('#inpName').value = 'ホストE';
+      docE.querySelector('#btnCreate').click();
+      await waitFor(() => !docE.querySelector('#screen-lobby').classList.contains('hidden'), 'ページEのロビー表示');
+      ok(docE.querySelectorAll('#deckConfig [data-dc-inc]').length === 10, `ホストには変更可能な10種類分のステッパーがある (${docE.querySelectorAll('#deckConfig [data-dc-inc]').length})`);
+      const codeE = docE.querySelector('#lobbyCode').textContent.trim();
+      const domF = await JSDOM.fromURL(BASE + '/', {
+        resources: 'usable', runScripts: 'dangerously', pretendToBeVisual: true,
+        beforeParse(window) { window.WebSocket = TestWS; },
+      });
+      const docF = domF.window.document;
+      await waitFor(() => docF.querySelectorAll('#effectList .effrow').length === 12, 'ページFの初期描画');
+      docF.querySelector('#inpName').value = 'ゲストF';
+      docF.querySelector('#inpCode').value = codeE;
+      docF.querySelector('#btnJoin').click();
+      await waitFor(() => !docF.querySelector('#screen-lobby').classList.contains('hidden'), 'ページFのロビー表示', 30000);
+      ok(!!docF.querySelector('#deckConfig'), 'ゲストにもカード枚数設定が見える');
+      ok(docF.querySelectorAll('#deckConfig [data-dc-inc]').length === 0 && docF.querySelectorAll('#deckConfig [data-dc-dec]').length === 0,
+        'ゲストにはステッパーが表示されず操作できない (読み取り専用)');
+      ok(!docF.querySelector('#btnResetCounts'), 'ゲストには「デフォルトに戻す」ボタンも表示されない');
+      ok(!!docF.querySelector('#deckTotal') && docF.querySelector('#deckTotal').textContent.includes('32枚'),
+        'ゲストにも合計枚数が読み取り専用で見える');
+      // ホストが変えるとゲスト側の表示にも反映される
+      docE.querySelector('[data-dc-inc="rumor"]').click();
+      await waitFor(() => docF.querySelector('[data-dc-value="rumor"]').textContent.includes('5枚'), 'ゲスト側に変更が反映される', 30000);
+      ok(true, 'ホストの変更が参加者全員の表示に配信される');
+      domE.window.close(); domF.window.close();
     }
   } finally {
     server.kill();

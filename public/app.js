@@ -177,7 +177,59 @@ ${S.isHost && p.isCpu ? `<button class="btn small" data-rmcpu="${p.id}">削除</
   const me = S.players.find(p => p.id === S.youId);
   if (me && document.activeElement !== $('inpMyName')) $('inpMyName').value = me.name;
   $('btnAddCpu').disabled = S.players.length >= 8;
-  $('btnStart').disabled = S.players.length < 3;
+  renderDeckConfig();
+  const dc = deckConfigState();
+  $('btnStart').disabled = S.players.length < 3 || dc.total < dc.need;
+}
+
+/* ---------- カード枚数カスタマイズ (ロビー) ----------
+   ホストだけが各種類の枚数をステッパーで変更できる。参加者には現在の設定が読み取り専用で見える。
+   設定はサーバーから state.cardCounts として全員に配信される公開情報。
+   第一発見者と犯人はゲーム成立のため1枚固定 (変更不可と明示する)。 */
+const FIXED_COUNT_TYPES = ['first', 'culprit'];
+function deckConfigState() {
+  const counts = (S && S.cardCounts) || Object.fromEntries(TYPES.map(t => [t, CARDS[t].count]));
+  const total = TYPES.reduce((s, t) => s + (counts[t] || 0), 0);
+  const need = S ? S.players.length * 4 : 0;
+  return { counts, total, need };
+}
+function renderDeckConfig() {
+  const box = $('deckConfig');
+  if (!box || !S) return;
+  const { counts, total, need } = deckConfigState();
+  const isHost = !!S.isHost;
+  const rows = TYPES.map(t => {
+    const v = counts[t] || 0;
+    const fixed = FIXED_COUNT_TYPES.includes(t);
+    let ctrl;
+    if (fixed) ctrl = `<span class="dc-fixed">1枚 (固定・変更不可)</span>`;
+    else if (isHost) ctrl = `<span class="dc-stepper"><button type="button" class="btn small dc-step" data-dc-dec="${t}" ${v <= 0 ? 'disabled' : ''} aria-label="${esc(CARDS[t].name)}を減らす">−</button><span class="dc-value" data-dc-value="${t}">${v}枚</span><button type="button" class="btn small dc-step" data-dc-inc="${t}" ${v >= 9 ? 'disabled' : ''} aria-label="${esc(CARDS[t].name)}を増やす">＋</button></span>`;
+    else ctrl = `<span class="dc-value" data-dc-value="${t}">${v}枚</span>`;
+    return `<div class="dc-row" data-dc-row="${t}"><span class="dc-name">${artIcon(t)}<b>${esc(CARDS[t].name)}</b></span>${ctrl}</div>`;
+  }).join('');
+  const shortage = total < need;
+  const noCatch = (counts.detective || 0) === 0 && (counts.dog || 0) === 0;
+  box.innerHTML = `<h3>カードの枚数カスタマイズ</h3>
+<p class="hint">${isHost ? 'ホストだけが枚数を変えられます。第一発見者と犯人はゲーム成立のため1枚固定です。' : 'ホストが設定したカード構成です (変更はホストだけができます)。'}</p>
+<div class="dc-rows">${rows}</div>
+<div class="deck-total" id="deckTotal">合計 <b>${total}枚</b> / 開始に必要な枚数 <b>${need}枚</b> (${S.players.length}人×4)</div>
+${shortage ? `<p class="deck-warn" id="deckWarn">⚠ カードの合計 (${total}枚) が開始に必要な枚数 (${need}枚) 未満です。このままではゲームを開始できません。カードの枚数を増やしてください。</p>` : ''}
+${!shortage && noCatch ? `<p class="deck-note" id="deckNote">注意: 探偵も いぬ も0枚です。犯人を当てる手段がないため、犯人側が有利すぎる構成です (開始はできます)。</p>` : ''}
+${isHost ? '<div class="row"><button type="button" class="btn small" id="btnResetCounts">デフォルトに戻す</button></div>' : ''}`;
+  if (isHost) {
+    box.querySelectorAll('[data-dc-inc]').forEach(b => b.addEventListener('click', () => {
+      const t = b.dataset.dcInc;
+      const next = { ...counts, [t]: Math.min(9, (counts[t] || 0) + 1) };
+      send({ type: 'setCardCounts', counts: next });
+    }));
+    box.querySelectorAll('[data-dc-dec]').forEach(b => b.addEventListener('click', () => {
+      const t = b.dataset.dcDec;
+      const next = { ...counts, [t]: Math.max(0, (counts[t] || 0) - 1) };
+      send({ type: 'setCardCounts', counts: next });
+    }));
+    const reset = $('btnResetCounts');
+    if (reset) reset.addEventListener('click', () => send({ type: 'resetCardCounts' }));
+  }
 }
 function playerName(id) { const p = S.players.find(x => x.id === id); return p ? p.name : ''; }
 

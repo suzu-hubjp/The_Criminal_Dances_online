@@ -96,6 +96,8 @@ function publicState(room, viewer) {
     })),
     log: room.log, history: room.history,
     spotlight: room.spotlight,
+    // カード枚数カスタマイズ設定はルームの公開情報として全員に配信する (ロビーでホストだけが変更可)
+    cardCounts: room.cardCounts || G.defaultCardCounts(),
     // 事件名は公開情報 (秘密保持の対象外)。eventSeq はゲームごとに単調増加し、クライアントのスプラッシュ再表示防止に使う
     eventName: room.eventName || null,
     eventSeq: room.eventSeq || 0,
@@ -270,9 +272,9 @@ function startGame(room, rig) {
     if (holderIdx >= 0) startIdx = holderIdx;
     else if (rig.start != null) startIdx = Number(rig.start);
   } else {
-    const deck = G.buildDeckFor(n);
+    const deck = G.buildDeckFor(n, room.cardCounts);
     room.players.forEach(p => { p.hand = deck.splice(0, 4); });
-    room.unusedCount = 32 - n * 4; // テーブル中央の伏せ札の山 (使われなかった余りカード)
+    room.unusedCount = G.cardCountsTotal(room.cardCounts) - n * 4; // テーブル中央の伏せ札の山 (カスタムプールのうち使われなかった余りカード)
     startIdx = room.players.findIndex(p => p.hand.some(c => c.type === 'first'));
     if (startIdx < 0) startIdx = 0;
   }
@@ -705,6 +707,22 @@ function cpuPlay(room, cpu) {
   doPlay(room, cpu, card);
 }
 
+/* ---------- カード枚数カスタマイズ (ロビーでホストだけが変更可) ---------- */
+function setCardCounts(room, player, counts) {
+  if (!player.isHost) throw new Error('カードの枚数を変更できるのはホストだけです');
+  if (room.phase !== 'lobby') throw new Error('カードの枚数を変更できるのはロビーだけです');
+  room.cardCounts = G.sanitizeCardCounts(counts); // 整数化+クランプ、固定2種はサーバー側で常に1に強制
+  addLog(room, `カードの枚数設定が変更された (合計 ${G.cardCountsTotal(room.cardCounts)} 枚)`);
+  broadcast(room);
+}
+function resetCardCounts(room, player) {
+  if (!player.isHost) throw new Error('カードの枚数を変更できるのはホストだけです');
+  if (room.phase !== 'lobby') throw new Error('カードの枚数を変更できるのはロビーだけです');
+  room.cardCounts = G.defaultCardCounts();
+  addLog(room, 'カードの枚数設定をデフォルトに戻した');
+  broadcast(room);
+}
+
 /* ---------- WebSocket ---------- */
 function getRoom(code) { const r = rooms.get((code || '').toUpperCase()); if (!r) throw new Error('部屋が見つかりません'); return r; }
 
@@ -727,6 +745,7 @@ wss.on('connection', (ws) => {
             spotlight: null, winners: null, losers: null, endReason: null,
             timers: new Set(), closed: false, dissolved: false,
             abortVote: null, abortCooldownUntil: 0, notice: null,
+            cardCounts: G.defaultCardCounts(),
             rig: RIG_OK && Array.isArray(m.riggedHands) ? { hands: m.riggedHands, start: m.riggedStart != null ? Number(m.riggedStart) : null } : null,
           };
           me = makeSeat(String(m.name || 'プレイヤー').slice(0, 16), false);
@@ -769,10 +788,24 @@ wss.on('connection', (ws) => {
           me.name = String(m.name || me.name).slice(0, 16);
           broadcast(myRoom); break;
         }
+        case 'setCardCounts': {
+          if (!me || !myRoom) throw new Error('部屋に入っていません');
+          setCardCounts(myRoom, me, m.counts); break;
+        }
+        case 'resetCardCounts': {
+          if (!me || !myRoom) throw new Error('部屋に入っていません');
+          resetCardCounts(myRoom, me); break;
+        }
         case 'start': {
           if (!me || !myRoom || !me.isHost) throw new Error('ホストだけが開始できます');
           if (myRoom.phase !== 'lobby' && myRoom.phase !== 'gameEnd') throw new Error('今は開始できません');
           if (myRoom.players.length < MIN_PLAYERS) throw new Error(`${MIN_PLAYERS}人以上必要です (CPUを追加してください)`);
+          // 枚数不足の検証はサーバー側でも行う (クライアント側の警告表示だけに頼らない)
+          if (!myRoom.rig) {
+            const total = G.cardCountsTotal(myRoom.cardCounts);
+            const needCards = myRoom.players.length * 4;
+            if (total < needCards) throw new Error(`カードの合計 (${total}枚) が開始に必要な枚数 (${needCards}枚 = ${myRoom.players.length}人×4) 未満です。ロビーでカードの枚数を増やしてください`);
+          }
           myRoom.abortVote = null; myRoom.abortCooldownUntil = 0; myRoom.notice = null;
           startGame(myRoom, myRoom.rig); break;
         }
